@@ -43,6 +43,7 @@ namespace CornerTodo
         internal Grid Header { get; private set; }
         internal ScrollViewer Scroll { get; private set; }
         internal Thumb Grip { get; private set; }
+        internal Thumb LeftGrip { get; private set; }
         internal Button AddButton { get; private set; }
         internal Button CollapseButton { get; private set; }
         internal Button MoreButton { get; private set; }
@@ -69,7 +70,7 @@ namespace CornerTodo
             Header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var titles = new StackPanel();
             TitleText = Theme.Text("待办清单", 25, Theme.Ink); TitleText.FontWeight = FontWeights.Bold;
-            DateText = Theme.Text("", 12, Theme.Muted); DateText.Margin = new Thickness(0, 4, 0, 0);
+            DateText = Theme.Text("", 12, Theme.Muted);
             AttentionText = Theme.Text("", 12, Theme.Muted); AttentionText.Margin = new Thickness(0, 7, 0, 0);
             titles.Children.Add(TitleText); titles.Children.Add(DateText); titles.Children.Add(AttentionText); Header.Children.Add(titles);
             var toolbar = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
@@ -93,12 +94,16 @@ namespace CornerTodo
             Grid.SetRow(Scroll, 1); Root.Children.Add(Scroll);
             var footer = new Grid { Margin = new Thickness(0, 8, 0, 0) };
             AddButton = new Button { Content = "+  添加待办", FontSize = 15, Style = Theme.FlatButton(), HorizontalAlignment = HorizontalAlignment.Left,
-                MinHeight = 34, Padding = new Thickness(11, 5, 11, 5) };
+                MinHeight = 34, Margin = new Thickness(24, 0, 0, 0), Padding = new Thickness(11, 5, 11, 5) };
             AutomationProperties.SetName(AddButton, "添加待办");
             AddButton.Click += delegate { if (actions.Add != null) actions.Add(); }; footer.Children.Add(AddButton);
             Grip = new Thumb { Width = 20, Height = 20, Cursor = Cursors.SizeNWSE, HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Bottom,
-                Template = (ControlTemplate)System.Windows.Markup.XamlReader.Parse(@"<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Thumb'><Grid Background='Transparent'><Path Data='M 10,17 L 17,10 M 14,17 L 17,14' Stroke='#708797' StrokeThickness='1.2' Opacity='0.55'/></Grid></ControlTemplate>") };
+                VerticalAlignment = VerticalAlignment.Bottom, Template = Palette.ResizeTemplate };
+            LeftGrip = new Thumb { Width = 24, Height = 24, Cursor = Cursors.SizeNESW, HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(-4, 0, 0, -3), Template = Palette.LeftResizeTemplate };
+            AutomationProperties.SetName(LeftGrip, "从左下角调整面板大小");
+            AutomationProperties.SetName(Grip, "从右下角调整面板大小");
+            footer.Children.Add(LeftGrip);
             footer.Children.Add(Grip);
             Grid.SetRow(footer, 2); Root.Children.Add(footer);
             StatusText = Theme.Text("", 11, Theme.Warning); StatusText.Visibility = Visibility.Collapsed; StatusText.Margin = new Thickness(0, 5, 0, 0);
@@ -121,22 +126,38 @@ namespace CornerTodo
         internal void Render(TodoState state, DateTime now, bool preview, AppearanceSettings appearancePreview)
         {
             if (state == null) throw new ArgumentNullException("state");
-            ApplyPalette(appearancePreview ?? state.Settings.Appearance);
-            UpdateHeader(state, now, preview);
+            AppearanceSettings appearance = appearancePreview ?? state.Settings.Appearance;
+            ApplyPalette(appearance);
+            UpdateHeader(state, now, preview, appearance);
             double previousScroll = Scroll.VerticalOffset;
             taskList.Render(state, now, Palette);
             UpdateCollapsed(state, now);
             Scroll.ScrollToVerticalOffset(previousScroll);
         }
 
-        internal void UpdateHeader(TodoState state, DateTime now, bool preview)
+        internal void UpdateHeader(TodoState state, DateTime now, bool preview, AppearanceSettings appearancePreview = null)
         {
+            AppearanceSettings appearance = appearancePreview ?? state.Settings.Appearance ?? AppearanceSettings.CreateLight();
             int overdue = TodoRules.OverdueCount(state, now);
             int urgent = TodoRules.UrgentCount(state, now);
-            string summary = "逾期 " + overdue + " 项 · 6小时内 " + urgent + " 项";
+            string overdueLabel = "逾期 " + overdue + " 项";
+            string urgentLabel = "6小时内 " + urgent + " 项";
+            string summary = overdueLabel + " · " + urgentLabel;
+            bool showSummary = appearance.UrgencySummaryMode != HeaderSummaryMode.Hidden;
+            if (appearance.UrgencySummaryMode == HeaderSummaryMode.WhenUrgent) {
+                showSummary = overdue > 0 || urgent > 0;
+                if (overdue == 0) summary = urgentLabel;
+                else if (urgent == 0) summary = overdueLabel;
+            }
+            bool collapsed = state.Settings.Collapsed;
+            TitleText.Visibility = appearance.ShowPanelTitle ? Visibility.Visible : Visibility.Collapsed;
+            DateText.Visibility = (collapsed && showSummary) || appearance.ShowTodayDate ? Visibility.Visible : Visibility.Collapsed;
+            DateText.Margin = new Thickness(0, appearance.ShowPanelTitle ? 4 : 0, 0, 0);
+            DateText.Text = collapsed && showSummary ? summary : now.ToString("M月d日 · dddd", CultureInfo.GetCultureInfo("zh-CN")) + (preview ? " · 示例" : "");
+            AttentionText.Visibility = !collapsed && showSummary ? Visibility.Visible : Visibility.Collapsed;
+            AttentionText.Margin = new Thickness(0, appearance.ShowPanelTitle || appearance.ShowTodayDate ? 7 : 0, 0, 0);
             AttentionText.Text = summary;
             AttentionText.Foreground = overdue > 0 ? Palette.Warning : urgent > 0 ? Palette.Urgent : Palette.Muted;
-            DateText.Text = state.Settings.Collapsed ? summary : now.ToString("M月d日 · dddd", CultureInfo.GetCultureInfo("zh-CN")) + (preview ? " · 示例" : "");
             int pending = TodoRules.Pending(state).Count();
             edgePending.Text = pending.ToString(CultureInfo.InvariantCulture);
             edgePending.FontSize = pending < 100 ? 24 : pending < 1000 ? 18 : 14;
@@ -177,6 +198,7 @@ namespace CornerTodo
             ToolbarSurface.BorderBrush = Palette.ToolbarBorder;
             Scroll.Foreground = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : Palette.Muted;
             Grip.Template = Palette.ResizeTemplate;
+            LeftGrip.Template = Palette.LeftResizeTemplate;
             EdgeButton.Style = Palette.ButtonStyle;
             edgePending.Foreground = Palette.Ink;
             ((StackPanel)EdgeButton.Content).Children.OfType<TextBlock>().First().Foreground = Palette.Ink;
@@ -186,11 +208,11 @@ namespace CornerTodo
         internal void UpdateCollapsed(TodoState state, DateTime now)
         {
             bool collapsed = state.Settings.Collapsed;
-            Scroll.Visibility = AddButton.Visibility = Grip.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
-            AttentionText.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
-            Grip.IsEnabled = !state.Settings.EffectiveAutoExpand || TodoRules.Expansion(state, now) <= 0.00001;
-            Grip.Opacity = Grip.IsEnabled ? 1 : 0.3;
+            Scroll.Visibility = AddButton.Visibility = Grip.Visibility = LeftGrip.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
+            Grip.IsEnabled = LeftGrip.IsEnabled = !state.Settings.EffectiveAutoExpand || TodoRules.Expansion(state, now) <= 0.00001;
+            Grip.Opacity = LeftGrip.Opacity = Grip.IsEnabled ? 1 : 0.3;
             Grip.ToolTip = Grip.IsEnabled ? "调整常态大小" : "当前按截止时间扩大；关闭自动扩展后可调整常态大小";
+            LeftGrip.ToolTip = LeftGrip.IsEnabled ? "向左拖宽，右边缘保持不动" : Grip.ToolTip;
             CollapseButton.Content = collapsed ? "⌄" : "⌃"; CollapseButton.ToolTip = collapsed ? "展开面板" : "收起面板";
             AutomationProperties.SetName(CollapseButton, collapsed ? "展开面板" : "收起面板");
         }

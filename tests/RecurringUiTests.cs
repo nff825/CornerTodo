@@ -248,11 +248,19 @@ internal static class RecurringUiTests
             host.Find<CheckBox>("设置具体时刻").IsChecked = true;
             host.Find<CheckBox>("提醒我").IsChecked = true;
             var reminder = host.Find<TextBlock>("提醒时间预览");
+            Assert(reminder.Visibility == Visibility.Collapsed &&
+                host.Find<TextBlock>("下次生成日期").Text.Contains(today.AddDays(2).ToString("M月d日", CultureInfo.InvariantCulture)) &&
+                host.Find<TextBlock>("下次截止时间").Text.Contains(today.AddDays(3).ToString("M月d日", CultureInfo.InvariantCulture) + " 18:00") &&
+                host.Find<TextBlock>("下次提醒时间").Text.Contains("17:45"), "Integrated plan is inconsistent or shown twice.");
             Assert(reminder.Text.Contains(today.AddDays(3).ToString("M月d日", CultureInfo.InvariantCulture) + " 17:45"),
                 "Next reminder did not skip the already prepared occurrence.");
             host.Find<TextBox>("重复间隔天数").Text = "4";
             Assert(reminder.Text.Contains(today.AddDays(5).ToString("M月d日", CultureInfo.InvariantCulture) + " 17:45"),
                 "Reminder preview did not refresh when the daily interval changed.");
+            host.Find<CheckBox>("提醒我").IsChecked = false;
+            Assert(host.Find<TextBlock>("下次提醒时间").Text == "未开启", "Disabled reminder left a stale time.");
+            host.Find<CheckBox>("设置截止日期").IsChecked = false;
+            Assert(host.Find<TextBlock>("下次截止时间").Text == "未设截止", "Removed deadline left a stale time.");
         } } finally { editor.Close(); }
     }
 

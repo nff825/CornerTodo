@@ -46,7 +46,26 @@ internal static class MigrationUiTests
         finally { window.Dispose(); window.Close(); }
         CheckFirstRun(root, source);
         CheckRecovery(root, source);
+        CheckDailyHistory(root, old);
         Console.WriteLine("  OK Migration UI comparison, keep/import choices, live settings and next save");
+    }
+
+    private static void CheckDailyHistory(string root, TodoState sample)
+    {
+        string folder = Path.Combine(root, "daily");
+        var service = new DataMigrationService(folder);
+        var store = new TodoStore(folder);
+        store.Save(sample);
+        Check(!FirstRunShowsOffer(folder, new DataLocationHistory(Path.Combine(root, "daily-history"))) &&
+            service.FindDailyBackups().Count == 1, "Loading a populated store must create one daily backup without a prompt.");
+        store.Save(new TodoState());
+        var history = service.FindDailyBackups();
+        var cancel = new DataImportWindow(service, service.Inspect(folder), history, true);
+        ClickOnLoad(cancel, "取消");
+        Check(cancel.ShowDialog() != true && store.Load().Items.Count == 0, "Cancel does not restore history");
+        var restore = new DataImportWindow(service, service.Inspect(folder), history, true);
+        ClickOnLoad(restore, "备份并恢复");
+        Check(restore.ShowDialog() == true && store.Load().Items.Count == 1, "Restore a selected date");
     }
 
     private static void CheckRecovery(string root, string source)

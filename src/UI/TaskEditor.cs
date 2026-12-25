@@ -58,6 +58,8 @@ namespace CornerTodo
         private readonly DraftDatePicker recurrenceStart;
         private readonly FrameworkElement recurrenceStartRow;
         private readonly TextBlock recurrenceSummary;
+        private readonly TextBlock previewGeneration, previewDeadline, previewReminder;
+        private readonly StackPanel nextPlan;
         private readonly Border recurrencePreview;
         private readonly TextBlock deadlineHint;
         private readonly bool editingRule;
@@ -281,11 +283,17 @@ namespace CornerTodo
             specificDates = new RecurrenceDatesPicker(dates, firstSelectedDate ?? DateTime.Today, dayStyle);
             AutomationProperties.SetName(specificDates, "指定日期选择"); recurrenceFields.Children.Add(specificDates);
             specificDates.SelectionChanged += UpdateSelectedStart;
-            recurrenceSummary = Theme.Text("", 12, Theme.Ink);
+            recurrenceSummary = Theme.Text("", 11, Theme.Muted);
             AutomationProperties.SetName(recurrenceSummary, "接下来三次预览");
             var previewBody = new StackPanel();
-            var previewHeading = Theme.Text("接下来三次", 11, Theme.Muted); previewHeading.Margin = new Thickness(0, 0, 0, 3);
-            previewBody.Children.Add(previewHeading); previewBody.Children.Add(recurrenceSummary);
+            var previewHeading = Theme.Text("下次计划", 13, Theme.Ink);
+            previewHeading.FontWeight = FontWeights.SemiBold;
+            previewBody.Children.Add(previewHeading);
+            nextPlan = new StackPanel { Margin = new Thickness(0, 3, 0, 5) };
+            previewGeneration = PlanRow(nextPlan, "生成日期");
+            previewDeadline = PlanRow(nextPlan, "截止时间");
+            previewReminder = PlanRow(nextPlan, "提醒时间");
+            previewBody.Children.Add(nextPlan); previewBody.Children.Add(recurrenceSummary);
             recurrencePreview = new Border { Background = Theme.Brush("#E7F2F4"), CornerRadius = new CornerRadius(5),
                 Padding = new Thickness(9, 6, 9, 6), Margin = new Thickness(0, 3, 0, 4), Child = previewBody };
             recurrenceFields.Children.Add(recurrencePreview);
@@ -524,27 +532,76 @@ namespace CornerTodo
             UpdateReminderPreview(); UpdateEditorHeight();
         }
 
+        private static TextBlock PlanRow(Panel panel, string label)
+        {
+            var row = new DockPanel { Margin = new Thickness(0, 1, 0, 1) };
+            var caption = Theme.Text(label, 12, Theme.Muted);
+            caption.Width = 70;
+            var value = Theme.Text("", 12, Theme.Ink);
+            AutomationProperties.SetName(value, "下次" + label);
+            row.Children.Add(caption); row.Children.Add(value); panel.Children.Add(row);
+            return value;
+        }
+
+        private static string PlanDate(DateTime day, bool time)
+        {
+            string format = day.Year == DateTime.Today.Year ? "M月d日" : "yyyy年M月d日";
+            return day.ToString(format + (time ? " HH:mm" : ""), CultureInfo.InvariantCulture);
+        }
+
         private void UpdateReminderPreview()
         {
-            if (reminderSummary == null || reminderFields.Visibility != Visibility.Visible) return;
-            int lead, selectedHour, selectedMinute; DateTime selected;
-            if (!TryReminderLead(out lead)) { reminderSummary.Text = "请填写有效的天数、小时数和分钟数。"; reminderSummary.Foreground = Theme.Warning; return; }
-            if (!date.TryGetDate(out selected)
-                || !TryTimePart(hour, 23, out selectedHour) || !TryTimePart(minute, 59, out selectedMinute)) {
-                reminderSummary.Text = "请先填写有效的截止日期和具体时刻。"; reminderSummary.Foreground = Theme.Warning; return;
+            if (reminderSummary == null) return;
+            bool repeating = deadlineHint != null && useRecurrence.IsChecked == true;
+            bool remind = reminderFields.Visibility == Visibility.Visible;
+            reminderSummary.Visibility = repeating ? Visibility.Collapsed : Visibility.Visible;
+            if (!remind && !repeating) return;
+            bool deadline = useDeadline.IsChecked == true, timed = deadline && useTime.IsChecked == true;
+            DateTime due = DateTime.MinValue;
+            int selectedHour, selectedMinute;
+            string issue = null;
+            if (deadline && !date.TryGetDate(out due)) issue = "请先填写有效的截止日期。";
+            else if (timed) {
+                if (!TryTimePart(hour, 23, out selectedHour) || !TryTimePart(minute, 59, out selectedMinute))
+                    issue = "请先填写有效的具体时刻。";
+                else due = due.Date.AddHours(selectedHour).AddMinutes(selectedMinute);
             }
-            DateTime due = selected.Date.AddHours(selectedHour).AddMinutes(selectedMinute);
-            string issue;
-            if (!TryPreviewDeadline(ref due, out issue)) {
-                reminderSummary.Text = issue; reminderSummary.Foreground = Theme.Warning; return;
+            if (repeating) {
+                RecurringTaskRule rule = null;
+                if (issue == null) issue = BuildPreviewRule(due, out rule);
+                DateTime? day = issue == null ? NextGeneration(rule) : null;
+                if (issue == null && !day.HasValue) issue = "没有后续日期";
+                if (issue == null && deadline && !TryOccurrenceDeadline(rule, day.Value, ref due))
+                    issue = "下次截止日期超出范围，请调整开始或截止日期。";
+                nextPlan.Visibility = issue == null ? Visibility.Visible : Visibility.Collapsed;
+                recurrenceSummary.Foreground = issue == null ? Theme.Muted : Theme.Warning;
+                recurrenceSummary.Text = issue ?? ("近期生成  " + UpcomingDates(rule, day.Value));
+                if (issue == null) {
+                    previewGeneration.Text = PlanDate(day.Value, false) + "（周" + "日一二三四五六"[(int)day.Value.DayOfWeek] + "）";
+                    previewDeadline.Text = deadline ? PlanDate(due, timed) : "未设截止";
+                    previewReminder.Text = "未开启"; previewReminder.Foreground = Theme.Muted;
+                }
             }
-            DateTime? reminderAt = ReminderRules.GetReminderTime(new TodoItem { HasDeadline = true, HasTime = true, DueDate = due,
+            if (!remind) return;
+            int lead = 0;
+            if (issue == null && !TryReminderLead(out lead)) issue = "请填写有效的天数、小时数和分钟数。";
+            DateTime? reminderAt = issue != null ? (DateTime?)null : ReminderRules.GetReminderTime(new TodoItem { HasDeadline = true, HasTime = true, DueDate = due,
                 ReminderEnabled = true, ReminderMinutesBefore = lead });
-            if (!reminderAt.HasValue) { reminderSummary.Text = "提前时长超出可用日期范围，请减少。"; reminderSummary.Foreground = Theme.Warning; return; }
+            if (!reminderAt.HasValue) {
+                reminderSummary.Text = issue ?? "提前时长超出可用日期范围，请减少。";
+                reminderSummary.Foreground = Theme.Warning;
+                if (repeating) { previewReminder.Text = reminderSummary.Text; previewReminder.Foreground = Theme.Warning; }
+                return;
+            }
             DateTime local = reminderAt.Value.Kind == DateTimeKind.Utc ? reminderAt.Value.ToLocalTime() : reminderAt.Value;
-            reminderSummary.Text = "将于" + local.ToString(local.Year == DateTime.Now.Year ? "M月d日 HH:mm" : "yyyy年M月d日 HH:mm", CultureInfo.InvariantCulture) + " 提醒"
-                + (local < DateTime.Now ? "；时间已过，保存后不补弹。" : "");
-            reminderSummary.Foreground = local < DateTime.Now ? Theme.Muted : Theme.Accent;
+            bool passed = local < DateTime.Now;
+            string warning = passed ? "（时间已过，保存后不补弹）" : "";
+            reminderSummary.Text = "将于" + PlanDate(local, true) + " 提醒" + warning;
+            reminderSummary.Foreground = passed ? Theme.Muted : Theme.Accent;
+            if (repeating) {
+                previewReminder.Text = PlanDate(local, true) + warning;
+                previewReminder.Foreground = reminderSummary.Foreground;
+            }
         }
 
         private static RadioButton PriorityOption(string label, TaskPriority priority, Style style)
@@ -614,7 +671,7 @@ namespace CornerTodo
 
         private void UpdateEditorHeight()
         {
-            double extra = useRecurrence != null && useRecurrence.IsChecked == true ? (recurrenceFrequency == RecurrenceFrequency.SelectedDates ? 340 : 215) : 0;
+            double extra = useRecurrence != null && useRecurrence.IsChecked == true ? (recurrenceFrequency == RecurrenceFrequency.SelectedDates ? 458 : 285) : 0;
             if (reminderFields != null && reminderFields.Visibility == Visibility.Visible) extra += 92;
             if (reminderAvailability != null && reminderAvailability.Visibility == Visibility.Visible) extra += 18;
             if (fileLinksEditor != null && fileLinksEditor.IsExpanded) extra += Math.Min(220, 84 + fileLinksEditor.FileLinks.Count * 64);
@@ -630,13 +687,8 @@ namespace CornerTodo
             monthDayRow.Visibility = recurrenceFrequency == RecurrenceFrequency.Monthly ? Visibility.Visible : Visibility.Collapsed;
             bool specified = recurrenceFrequency == RecurrenceFrequency.SelectedDates;
             specificDates.Visibility = specified ? Visibility.Visible : Visibility.Collapsed;
-            recurrenceStartRow.Visibility = recurrencePreview.Visibility = specified ? Visibility.Collapsed : Visibility.Visible;
+            recurrenceStartRow.Visibility = specified ? Visibility.Collapsed : Visibility.Visible;
             if (specified && useRecurrence.IsChecked == true) specificDates.EnsureCalendar(recurrenceStart.SelectedDate ?? DateTime.Today);
-            if (!specified && useRecurrence.IsChecked == true) {
-                RecurringTaskRule rule;
-                string issue = BuildPreviewRule(date.SelectedDate, out rule);
-                recurrenceSummary.Text = issue ?? UpcomingDates(rule);
-            }
             deadlineHint.Text = specified ? "设置截止日期后，每期按与首个选定日期的间隔顺延。" : "设置截止日期后，每期按与开始日期的间隔顺延。";
             deadlineHint.Visibility = useDeadline.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             UpdateReminderPreview();
@@ -678,19 +730,32 @@ namespace CornerTodo
             RecurringTaskRule rule;
             issue = BuildPreviewRule(due.Kind == DateTimeKind.Utc ? due.ToLocalTime() : due, out rule);
             if (issue != null) return false;
-            DateTime? day = !editingRule && original != null
+            DateTime? day = NextGeneration(rule);
+            if (!day.HasValue) { issue = "没有后续日期"; return false; }
+            if (TryOccurrenceDeadline(rule, day.Value, ref due)) return true;
+            issue = "下次截止日期超出范围，请调整开始或截止日期。";
+            return false;
+        }
+
+        private DateTime? NextGeneration(RecurringTaskRule rule)
+        {
+            return !editingRule && original != null
                 ? RecurringTasks.NextOnOrAfter(rule, rule.Recurrence.StartDate)
                 : RecurringTasks.NextOccurrence(rule, DateTime.Today);
-            if (!day.HasValue) { issue = "没有后续日期"; return false; }
-            due = RecurringTasks.OccurrenceDeadline(rule, day.Value);
+        }
+
+        private static bool TryOccurrenceDeadline(RecurringTaskRule rule, DateTime day, ref DateTime due)
+        {
+            if (rule.DeadlineOffsetDays > (DateTime.MaxValue.Date - day.Date).Days) return false;
+            due = RecurringTasks.OccurrenceDeadline(rule, day);
             return true;
         }
 
-        private static string UpcomingDates(RecurringTaskRule rule)
+        private static string UpcomingDates(RecurringTaskRule rule, DateTime first)
         {
             DateTime today = DateTime.Today;
             var dates = new List<string>(3);
-            DateTime from = today;
+            DateTime from = first;
             int previousYear = today.Year;
             for (int index = 0; index < 3; index++) {
                 DateTime? result = RecurringTasks.NextOccurrence(rule, from);

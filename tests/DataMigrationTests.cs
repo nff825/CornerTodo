@@ -21,6 +21,7 @@ internal static class DataMigrationTests
         {
             InspectIsReadOnly();
             ImportAndRestore();
+            DailyBackups();
             EmptyTargetAndLegacySource();
             UnusableInputs();
             RecoverDamagedDestination();
@@ -33,6 +34,41 @@ internal static class DataMigrationTests
         }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
         finally { Directory.Delete(root, true); }
+    }
+
+    private static void DailyBackups()
+    {
+        string folder = Folder("daily");
+        var store = new TodoStore(folder);
+        var service = new DataMigrationService(folder);
+        DateTime first = new DateTime(2026, 12, 28);
+        Check(!service.SaveDailyBackup(first), "Missing data must not create history.");
+        store.Save(Example(0));
+        Check(!service.SaveDailyBackup(first), "Empty data must not occupy today's slot.");
+        for (int i = 0; i < 9; i++) {
+            store.Save(Example(i + 1));
+            Check(service.SaveDailyBackup(first.AddDays(i)), "Snapshot not saved.");
+        }
+        store.Save(Example(10));
+        service.SaveDailyBackup(first.AddDays(8).AddHours(17));
+        var history = service.FindDailyBackups();
+        Check(history.Count == 7 && history[0].TaskCount == 9 && history[6].TaskCount == 3,
+            "Same day overwrite, order or rotation failed.");
+        string keep = Path.Combine(history[6].DirectoryPath, "private.txt");
+        File.WriteAllText(keep, "keep");
+        service.SaveDailyBackup(first.AddDays(9));
+        Check(File.ReadAllText(keep) == "keep" && service.FindDailyBackups().Count == 7, "Rotation deleted unrelated files or retained an extra date.");
+        File.WriteAllText(Path.Combine(history[2].DirectoryPath, "todos.json"), "{}");
+        Check(!service.FindDailyBackups().Any(x => x.DirectoryPath == history[2].DirectoryPath), "Altered snapshot offered.");
+        var restored = service.Import(history[1], service.Inspect(folder));
+        Check(store.Load().Items.Count == 8 && restored.State.Settings.AlwaysOnTop, "Daily restore lost data or settings.");
+        Check(new TodoStore(Path.Combine(restored.BackupDirectory, "BeforeImport")).Load().Items.Count == 10,
+            "Daily restore did not archive current data.");
+        File.WriteAllBytes(store.DataFilePath, Broken);
+        File.WriteAllBytes(store.DataFilePath + ".bak", Broken);
+        Expect<InvalidDataException>(() => service.SaveDailyBackup(first.AddDays(10)));
+        service.Import(history[0], service.InspectRecoveryTarget());
+        Check(store.Load().Items.Count == 9, "Restore into damaged target failed.");
     }
 
     private static void InspectIsReadOnly()

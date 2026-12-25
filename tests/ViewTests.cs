@@ -34,6 +34,7 @@ internal static class ViewTests
             Run("Completed section and collapsed-state projection", CompletedSectionProjection);
             Run("Palette and header projection without model changes", PaletteAndHeaderProjection);
             Run("Scroll position and deadline order survive repaint", ScrollProjection);
+            Run("Narrow rows stack tools and expand again without recreating controls", ResponsiveLayout);
             Run("Notes entry and compact priority labels preserve task state", NotesAndPriorityProjection);
             Run("Sort selection requests and failed-save rollback", SortRequests);
             Run("Thin elapsed-time bars, hover detail and completed visibility", TimeProgressProjection);
@@ -42,7 +43,7 @@ internal static class ViewTests
             Run("Edge capsule counts, palette, reveal requests and restored panel", EdgeCapsuleProjection);
             Assert(application.Windows.Count == 0, "View tests unexpectedly created a Window.");
             TaskEditorTests.Run();
-            RecurringUiTests.Run();
+            RecurringUiTests.Run(args.Length == 0 ? null : args[0]);
             ReminderEditorTests.Run();
             DeadlineCalendarTests.Run();
             DeadlineCalendarUiTests.Run(args.Length == 0 ? null : args[0]);
@@ -51,6 +52,8 @@ internal static class ViewTests
             FileLinkEditorTests.Run(args.Length == 0 ? null : args[0]);
             FileLinkWindowTests.Run(args.Length == 0 ? null : args[0]);
             FileLinkEntryTests.Run(args.Length == 0 ? null : args[0]);
+            TaskCsvExportTests.Run();
+            RecordExportWindowTests.Run(args.Length == 0 ? null : args[0]);
             Console.WriteLine("PASS: " + groups + " view behavior groups, " + checks + " checks.");
             Console.WriteLine("Real control trees and unshown windows; coordinator checks use a memory-only session. No Window.Show, production Data, startup registration or external file opening is used.");
             Console.WriteLine("Native double-click input still needs interactive verification; this test does not set nonpublic MouseButtonEventArgs state.");
@@ -266,6 +269,33 @@ internal static class ViewTests
         sort = Descendants(view.List).OfType<Button>().Single(button => AutomationProperties.GetName(button) == "排序方式");
         Assert(((string)sort.Content).StartsWith("优先级优先", StringComparison.Ordinal), "Sort button does not show the active mode.");
         Assert(Rows(view).Last().Tag.Equals("done"), "Sort mode moved completed tasks into pending rows.");
+    }
+
+    private static void ResponsiveLayout()
+    {
+        var state = new TodoState(); state.Settings.AutoExpand = false;
+        state.Settings.Appearance.TextScale = 1.5;
+        var task = Item("many", "准备并向团队汇报季度项目执行情况", Now.AddDays(-1), false);
+        task.Notes = "会议材料"; task.ReminderEnabled = true; task.ReminderMinutesBefore = 15;
+        task.FileLinks.Add(@"D:\project\daily.pdf"); task.FileLinks.Add(@"D:\project\archive.zip");
+        state.Items.Add(task);
+        var view = CreateView(new Requests(), state);
+        Layout(view, 320, 475);
+        Grid row = Row(view, task.Id);
+        TextBlock title = Texts(view).Single(t => t.Text == task.Text);
+        TextBlock date = Texts(view).Single(t => Object.Equals(t.Tag, "deadline"));
+        var tools = Descendants(row).OfType<Border>().Single(b => Object.Equals(b.Tag, "priority"));
+        Assert(title.ActualWidth > 200 && row.ActualHeight < view.Scroll.ViewportHeight, "Title squeezed behind tools.");
+        Assert(tools.TranslatePoint(new Point(), row).Y >= date.TranslatePoint(new Point(0, date.ActualHeight), row).Y,
+            "Narrow tools overlapped the deadline.");
+        Layout(view, 720, 475);
+        Assert(tools.TranslatePoint(new Point(), row).Y < date.TranslatePoint(new Point(), row).Y, "Wide tools failed to return to title.");
+        view.UpdateTimes(Now.AddDays(-3));
+        Assert(title.FontSize == 22.5 && title.FontWeight == FontWeights.Normal, "Clock reversal left stale emphasis.");
+        view.UpdateTimes(task.DueDate.AddHours(-2));
+        Assert(title.FontSize == 28.5 && title.FontWeight == FontWeights.SemiBold, "Urgent emphasis missing.");
+        view.UpdateTimes(Now);
+        Assert(title.FontSize == 31.5 && Object.ReferenceEquals(Row(view, task.Id), row), "Clock refresh rebuilt the row.");
     }
 
     private static void TimeProgressProjection()

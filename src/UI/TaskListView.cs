@@ -68,6 +68,67 @@ namespace CornerTodo
             }
         }
 
+        // Measure the actual tools (including file count and font scale). Keep the same
+        // controls during resizing so keyboard focus and drag/drop targets remain valid.
+        private sealed class TaskContent : Panel
+        {
+            private readonly TextBlock title;
+            private readonly TextBlock deadline;
+            private string deadlineText;
+            private readonly bool hasDeadline;
+            private readonly UIElement date, tools;
+            private bool stacked;
+            private const double Gap = 7;
+
+            internal TaskContent(TextBlock title, UIElement date, UIElement tools, TextBlock deadline, bool hasDeadline)
+            {
+                this.title = title; this.date = date; this.tools = tools;
+                this.deadline = deadline; deadlineText = deadline.Text;
+                this.hasDeadline = hasDeadline;
+                Children.Add(title); Children.Add(date); Children.Add(tools);
+            }
+
+            internal void SetDeadline(string value)
+            {
+                if (deadlineText == value) return;
+                deadlineText = value;
+                ShowDeadline(ActualWidth);
+            }
+
+            private void ShowDeadline(double width)
+            {
+                // In a narrow row keep the time and the urgency phrase in separate
+                // readable groups, rather than breaking in the middle of either.
+                int split = deadlineText.IndexOf(" · ", StringComparison.Ordinal);
+                string label = hasDeadline && split > 0 && width < 15 * deadline.FontSize
+                    ? deadlineText.Substring(0, split) + "\n" + deadlineText.Substring(split + 3) : deadlineText;
+                if (deadline.Text != label) deadline.Text = label;
+            }
+
+            protected override Size MeasureOverride(Size available)
+            {
+                ShowDeadline(available.Width);
+                tools.Measure(new Size(Double.PositiveInfinity, Double.PositiveInfinity));
+                double reserved = tools.DesiredSize.Width + Gap;
+                stacked = available.Width - reserved < 10 * title.FontSize;
+                title.Measure(new Size(stacked ? available.Width : available.Width - reserved, Double.PositiveInfinity));
+                date.Measure(new Size(available.Width, Double.PositiveInfinity));
+                double width = stacked ? Math.Max(title.DesiredSize.Width, tools.DesiredSize.Width) : title.DesiredSize.Width + reserved;
+                double height = stacked ? title.DesiredSize.Height + 4 + tools.DesiredSize.Height : Math.Max(title.DesiredSize.Height, tools.DesiredSize.Height);
+                return new Size(Math.Max(width, date.DesiredSize.Width), height + date.DesiredSize.Height);
+            }
+
+            protected override Size ArrangeOverride(Size size)
+            {
+                double right = size.Width - tools.DesiredSize.Width;
+                double top = stacked ? title.DesiredSize.Height : Math.Max(title.DesiredSize.Height, tools.DesiredSize.Height);
+                title.Arrange(new Rect(0, 0, stacked ? size.Width : Math.Max(0, right - Gap), title.DesiredSize.Height));
+                date.Arrange(new Rect(0, top, size.Width, date.DesiredSize.Height));
+                tools.Arrange(new Rect(new Point(stacked ? 0 : right, stacked ? top + date.DesiredSize.Height + 4 : 0), tools.DesiredSize));
+                return size;
+            }
+        }
+
         private FrameworkElement TaskRow(TodoItem item, DateTime now, PanelPalette palette)
         {
             var row = new Grid { Margin = new Thickness(0, 3, 0, 7), Background = Brushes.Transparent, Tag = item.Id };
@@ -83,15 +144,11 @@ namespace CornerTodo
             var textArea = new StackPanel { Margin = new Thickness(0, 2, 5, 0) };
             bool overdue = TodoRules.IsOverdue(item, now);
             bool urgent = TodoRules.IsUrgent(item, now);
-            var titleLine = new Grid();
-            titleLine.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            titleLine.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var text = Theme.Text(item.Text, (overdue ? 21 : urgent ? 19 : 15) * palette.TextScale, item.IsCompleted ? palette.Muted : palette.Ink);
             if (overdue || urgent) text.FontWeight = FontWeights.SemiBold;
             if (item.IsCompleted) text.TextDecorations = TextDecorations.Strikethrough;
-            titleLine.Children.Add(text);
             var details = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(7, 1, 0, 0) };
+                Margin = new Thickness(0, 1, 0, 0) };
             var files = new FileLinkEntry(actions.OpenFiles, "TaskFiles_");
             files.Update(item, palette); details.Children.Add(files.Button);
             var priorityText = Theme.Text(TodoRules.PriorityLabel(item.Priority), 10 * palette.TextScale,
@@ -132,24 +189,45 @@ namespace CornerTodo
                 };
                 details.Children.Add(note);
             }
-            Grid.SetColumn(details, 1); titleLine.Children.Add(details); textArea.Children.Add(titleLine);
             var due = Theme.Text(AttentionLabel(item, now), (overdue || urgent ? 13 : 12) * palette.TextScale, overdue ? palette.Warning : urgent ? palette.Urgent : palette.Muted);
             due.Tag = "deadline";
-            due.Margin = new Thickness(0, 4, 0, 0);
-            textArea.Children.Add(due);
+            var dateLine = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+            dateLine.Children.Add(due);
+            HolidayAnnotation holiday = item.HasDeadline ? ChineseHolidayCalendar.On(item.DueDate) : null;
+            if (holiday != null) {
+                var badge = Theme.Text(holiday.Mark, 11 * palette.TextScale, holiday.IsWorkday ? palette.Urgent : palette.Accent);
+                badge.FontWeight = FontWeights.SemiBold; badge.TextWrapping = TextWrapping.NoWrap;
+                badge.VerticalAlignment = VerticalAlignment.Center; badge.Margin = new Thickness(4, 0, 0, 0);
+                badge.Padding = new Thickness(3, 0, 3, 0); badge.ToolTip = holiday.Description;
+                badge.Background = holiday.IsWorkday ? palette.WorkdayTint : palette.HolidayTint;
+                AutomationProperties.SetName(badge, holiday.Description);
+                dateLine.Children.Add(badge);
+            }
+            var content = new TaskContent(text, dateLine, details, due, item.HasDeadline);
+            textArea.Children.Add(content);
             if (!item.IsCompleted && item.HasDeadline) textArea.Children.Add(TimeBar(item, now, palette));
             Grid.SetColumn(textArea, 1); row.Children.Add(textArea);
             DateTime localDue = item.DueDate.Kind == DateTimeKind.Utc ? item.DueDate.ToLocalTime() : item.DueDate;
             string description = item.Text + (item.HasDeadline ? "\n截止：" + localDue.ToString(item.HasTime ? "yyyy年M月d日 HH:mm" : "yyyy年M月d日") : "\n未设截止");
+            if (holiday != null) description += " · " + holiday.Description;
             if (!String.IsNullOrEmpty(item.RepeatLabel)) description += "\n重复：" + item.RepeatLabel;
             if (reminderDescription != null) description += "\n提醒：" + reminderDescription;
             var rowTip = new ToolTip { Content = description + (item.IsCompleted || !item.HasDeadline ? "" : "\n" + ProgressLabel(item, now)) };
             row.ToolTip = rowTip;
-            if (!item.IsCompleted && item.HasDeadline) timeRefreshers.Add(delegate(DateTime current) {
+            DateTime shownDate = now.Date;
+            if (item.HasDeadline) timeRefreshers.Add(delegate(DateTime current) {
+                if (item.IsCompleted && current.Date == shownDate) return;
+                shownDate = current.Date;
                 bool past = TodoRules.IsOverdue(item, current), soon = TodoRules.IsUrgent(item, current);
-                due.Text = AttentionLabel(item, current);
+                if (past != overdue || soon != urgent) {
+                    overdue = past; urgent = soon;
+                    text.FontSize = (past ? 21 : soon ? 19 : 15) * palette.TextScale;
+                    text.FontWeight = past || soon ? FontWeights.SemiBold : FontWeights.Normal;
+                    due.FontSize = (past || soon ? 13 : 12) * palette.TextScale;
+                }
+                content.SetDeadline(AttentionLabel(item, current));
                 due.Foreground = past ? palette.Warning : soon ? palette.Urgent : palette.Muted;
-                rowTip.Content = description + "\n" + ProgressLabel(item, current);
+                if (!item.IsCompleted) rowTip.Content = description + "\n" + ProgressLabel(item, current);
             });
             var menu = new ContextMenu();
             bool repeated = !String.IsNullOrEmpty(item.RecurringRuleId);
@@ -213,7 +291,8 @@ namespace CornerTodo
 
         private static string AttentionLabel(TodoItem item, DateTime now)
         {
-            return TodoRules.FormatAttention(item, now) + (String.IsNullOrEmpty(item.RepeatLabel) ? "" : " · ↻ " + item.RepeatLabel);
+            return TodoRules.FormatDue(item, now, true) + TodoRules.AttentionSuffix(item, now)
+                + (String.IsNullOrEmpty(item.RepeatLabel) ? "" : " · ↻ " + item.RepeatLabel);
         }
 
         private static string ProgressLabel(TodoItem item, DateTime now)

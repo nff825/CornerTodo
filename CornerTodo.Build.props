@@ -41,6 +41,7 @@
     <Compile Include="src/Windows/StartupManager.cs" />
     <Compile Include="src/UI/StartupMenu.cs" />
     <Compile Include="src/Windows/DataMigrationService.cs" />
+    <Compile Include="src/Windows/DataMigrationService.DailyBackups.cs" />
     <Compile Include="src/Windows/DataLocationHistory.cs" />
     <Compile Include="src/UI/DataImportWindow.cs" />
     <Compile Include="src/UI/MainWindow.DataImport.cs" />
@@ -173,6 +174,10 @@
     <CornerTodoPublicFile Include="docs/releases/v1.15.0.md" />
     <CornerTodoPublicFile Include="docs/releases/v1.16.0.md" />
     <CornerTodoPublicFile Include="docs/releases/v1.16.1.md" />
+    <CornerTodoPublicFile Include="docs/releases/v1.17.0.md" />
+    <CornerTodoPublicFile Include="docs/images/narrow-task-layout.png" />
+    <CornerTodoPublicFile Include="docs/images/next-plan.png" />
+    <CornerTodoPublicFile Include="docs/images/restore-daily-backup.png" />
     <CornerTodoPublicFile Include="docs/images/import-previous-data.png" />
     <CornerTodoPublicFile Include="docs/STARTUP.md" />
     <CornerTodoPublicFile Include="docs/images/normal.png" />

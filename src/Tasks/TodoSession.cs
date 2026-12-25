@@ -29,6 +29,9 @@ namespace CornerTodo
             AdoptSavedState(initialState);
         }
 
+        // Counts successful state changes, including a reminder consumed without a popup.
+        internal long Revision { get; private set; }
+
         // Constructor and explicit imports receive state already committed to this store.
         internal void AdoptSavedState(TodoState state)
         {
@@ -36,6 +39,7 @@ namespace CornerTodo
                 throw new NotSupportedException("无法读取此版本的待办数据：" + state.Version + "。请使用支持该数据版本的程序。");
             current = TodoStateCopy.Copy(state);
             current.Version = TodoState.CurrentVersion;
+            Revision++;
         }
 
         public TodoState Snapshot()
@@ -134,6 +138,8 @@ namespace CornerTodo
         public int GenerateCurrentRecurrences()
         {
             DateTime stamp = now();
+            DateTime today = RecurringTasks.LocalDate(stamp);
+            if (!current.RecurringRules.Any(rule => CanGenerateToday(rule, today))) return 0;
             TodoState next = Snapshot();
             int count = 0;
             foreach (RecurringTaskRule rule in next.RecurringRules) {
@@ -285,15 +291,19 @@ namespace CornerTodo
             return rule;
         }
 
+        private static bool CanGenerateToday(RecurringTaskRule rule, DateTime today)
+        {
+            if (rule.IsPaused || rule.IsStopped) return false;
+            DateTime? from = RecurringTasks.PendingStart(rule);
+            if (!from.HasValue || from.Value > today) return false;
+            if (today > DateTime.MinValue.Date && UnpreparedCount(rule, from.Value, today.AddDays(-1)) > 0) return false;
+            return RecurringTasks.NextOnOrAfter(rule, today) == today;
+        }
+
         private static TodoItem GenerateToday(TodoState state, RecurringTaskRule rule, DateTime stamp)
         {
-            if (rule.IsPaused || rule.IsStopped) return null;
             DateTime today = RecurringTasks.LocalDate(stamp);
-            DateTime? from = RecurringTasks.PendingStart(rule);
-            if (!from.HasValue || from.Value > today) return null;
-            if (today > DateTime.MinValue.Date && UnpreparedCount(rule, from.Value, today.AddDays(-1)) > 0) return null;
-            DateTime? occurrence = RecurringTasks.NextOnOrAfter(rule, today);
-            if (!occurrence.HasValue || occurrence.Value != today) return null;
+            if (!CanGenerateToday(rule, today)) return null;
             TodoItem item = AddOccurrence(state, rule, today, stamp);
             AdvanceCursor(rule, today);
             return item;
@@ -353,13 +363,14 @@ namespace CornerTodo
         public List<TodoItem> ClaimDueReminders()
         {
             DateTime stamp = now(), utc = ReminderRules.ToUtc(stamp);
+            if (!current.Items.Any(item => IsDueReminder(item, utc)) && !PrepareReminderOccurrences(current, stamp, true))
+                return new List<TodoItem>();
             TodoState next = Snapshot();
             bool changed = PrepareReminderOccurrences(next, stamp);
             var claimed = new List<TodoItem>(); int processed = 0;
-            foreach (TodoItem item in next.Items.OrderBy(candidate => ReminderRules.GetReminderTime(candidate) ?? DateTime.MaxValue).ThenBy(candidate => candidate.Id, StringComparer.Ordinal)) {
-                if (!item.ReminderEnabled || item.IsCompleted || item.ReminderHandledAt.HasValue) continue;
+            foreach (TodoItem item in next.Items.Where(candidate => IsDueReminder(candidate, utc))
+                .OrderBy(candidate => ReminderRules.GetReminderTime(candidate)).ThenBy(candidate => candidate.Id, StringComparer.Ordinal)) {
                 DateTime? fire = ReminderRules.GetReminderTime(item);
-                if (!fire.HasValue || ReminderRules.ToUtc(fire.Value) > utc) continue;
                 if (processed >= RecurringTasks.MaximumBatchSize) break;
                 processed++;
                 item.ReminderHandledAt = stamp; changed = true;
@@ -371,7 +382,14 @@ namespace CornerTodo
             return claimed;
         }
 
-        private static bool PrepareReminderOccurrences(TodoState state, DateTime stamp)
+        private static bool IsDueReminder(TodoItem item, DateTime utc)
+        {
+            if (!item.ReminderEnabled || item.IsCompleted || item.ReminderHandledAt.HasValue) return false;
+            DateTime? fire = ReminderRules.GetReminderTime(item);
+            return fire.HasValue && ReminderRules.ToUtc(fire.Value) <= utc;
+        }
+
+        private static bool PrepareReminderOccurrences(TodoState state, DateTime stamp, bool checkOnly = false)
         {
             DateTime utc = ReminderRules.ToUtc(stamp);
             DateTime lowerUtc = utc.Ticks < ReminderRules.CatchUpWindow.Ticks ? DateTime.SpecifyKind(DateTime.MinValue, DateTimeKind.Utc) : utc - ReminderRules.CatchUpWindow;
@@ -393,6 +411,7 @@ namespace CornerTodo
                         DateTime? fire = ReminderRules.GetReminderTime(probe);
                         if (fire.HasValue && ReminderRules.ToUtc(fire.Value) >= lowerUtc && ReminderRules.ToUtc(fire.Value) <= utc &&
                             rule.ReminderSetAt.HasValue && ReminderRules.ToUtc(fire.Value) >= ReminderRules.ToUtc(rule.ReminderSetAt.Value)) {
+                            if (checkOnly) return true;
                             if (rule.PreparedOccurrences.Count >= 20000) throw new InvalidOperationException("提前生成的周期记录过多，请先处理遗漏周期。");
                             AddOccurrence(state, rule, date, stamp); rule.PreparedOccurrences.Add(date);
                             preparedCount++; changed = true;
@@ -541,6 +560,7 @@ namespace CornerTodo
             // nor an exception can modify the state already owned by this session.
             if (!preview) store.Save(TodoStateCopy.Copy(next));
             current = next;
+            Revision++;
         }
 
         private int Find(string id)

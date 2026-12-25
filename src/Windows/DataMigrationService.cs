@@ -16,6 +16,7 @@ namespace CornerTodo
         internal MigrationDataInfo(string directory, DateTime? modified, bool backup, int count, string fingerprint, string selectedDigest, bool damaged = false)
         {
             DirectoryPath = directory;
+            LocationLabel = directory;
             LastModified = modified;
             FromBackup = backup;
             IsDamaged = damaged;
@@ -30,6 +31,7 @@ namespace CornerTodo
         public DateTime? LastModified { get; private set; }
         public bool FromBackup { get; private set; }
         public bool IsDamaged { get; private set; }
+        public string LocationLabel { get; internal set; }
         internal string Fingerprint { get; private set; }
         private readonly string selectedDigest;
 
@@ -50,7 +52,7 @@ namespace CornerTodo
         public string BackupDirectory { get; private set; }
     }
 
-    internal sealed class DataMigrationService
+    internal sealed partial class DataMigrationService
     {
         private const string DataFile = "todos.json";
         private readonly string currentDirectory;

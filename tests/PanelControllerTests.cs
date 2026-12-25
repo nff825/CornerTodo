@@ -27,6 +27,7 @@ internal static class PanelControllerTests
             Run("Movement updates the anchor and saves only the ordinary baseline size", Movement);
             Run("Header buttons never initiate movement", HeaderButton);
             Run("Actual Thumb routed events resize, update the baseline and request one save", ResizeEvents);
+            Run("Left grip fixes the right edge and saves the resized baseline", LeftResize);
             Run("Manual resizing obeys minimums, work-area limits and disabled-grip state", ResizeLimits);
             Run("Collapsing stays at 88 DIP and turning growth off restores the baseline", CollapseAndGrowthOff);
             Run("Reset restores the default upper-right anchor without overwriting baseline dimensions", Reset);
@@ -199,6 +200,22 @@ internal static class PanelControllerTests
             Assert(!fixture.Controller.IsInteractionBlocked && fixture.Saves == 1 && fixture.Resumes == 1,
                 "Thumb drag-completed did not save/resume exactly once.");
             NoHandle(fixture.Window);
+        }
+    }
+
+    private static void LeftResize()
+    {
+        using (Fixture fixture = new Fixture())
+        {
+            var left = fixture.LeftGrip;
+            left.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+            left.RaiseEvent(new DragDeltaEventArgs(-200, 30) { RoutedEvent = Thumb.DragDeltaEvent });
+            Bounds(new Rect(1346, 18, 630, 505), fixture.Host.Bounds, "Left drag geometry");
+            left.RaiseEvent(new DragDeltaEventArgs(2000, 0) { RoutedEvent = Thumb.DragDeltaEvent });
+            Bounds(new Rect(1656, 18, 320, 505), fixture.Host.Bounds, "Left shrink limit");
+            left.RaiseEvent(new DragCompletedEventArgs(1800, 30, false) { RoutedEvent = Thumb.DragCompletedEvent });
+            Bounds(fixture.Host.Bounds, fixture.Controller.BaselineBounds, "Left resize baseline");
+            Assert(fixture.Saves == 1 && fixture.Resumes == 1, "Left resize saved more than once.");
         }
     }
 
@@ -567,6 +584,7 @@ internal static class PanelControllerTests
         public readonly Window Window;
         public readonly Grid Header;
         public readonly Thumb Grip;
+        public readonly Thumb LeftGrip = new Thumb();
         public readonly FakeHost Host;
         public readonly PanelController Controller;
         public DateTime Time = new DateTime(2026, 10, 28, 9, 0, 0, DateTimeKind.Utc);
@@ -578,7 +596,7 @@ internal static class PanelControllerTests
             Window = new Window(); Header = new Grid(); Grip = new Thumb(); Host = new FakeHost();
             Grid content = new Grid(); content.Children.Add(Header); content.Children.Add(Grip); Window.Content = content;
             Controller = new PanelController(Window, Header, Grip, Host, delegate { return Blocked; }, delegate { return Lost; },
-                delegate { Saves++; }, delegate { Resumes++; }, delegate { return Time; });
+                delegate { Saves++; }, delegate { Resumes++; }, delegate { return Time; }, LeftGrip);
             if (prepare) { Controller.Initialize(Settings()); Controller.UpdateExpansion(0, false, true, true); Host.ResetCalls(); }
         }
         public void Dispose() { Controller.Dispose(); NoHandle(Window); Window.Close(); }

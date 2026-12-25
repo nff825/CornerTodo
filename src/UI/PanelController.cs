@@ -38,6 +38,8 @@ namespace CornerTodo
         private readonly Window window;
         private readonly UIElement header;
         private readonly Thumb grip;
+        private readonly Thumb leftGrip;
+        private bool fromLeft;
         private readonly IPanelHost host;
         private readonly Func<bool> externallyBlocked;
         private readonly Func<bool> hostLost;
@@ -78,7 +80,7 @@ namespace CornerTodo
 
         internal PanelController(Window window, UIElement header, Thumb grip, IPanelHost host,
             Func<bool> externallyBlocked, Func<bool> hostLost, Action scheduleSave, Action resumeAttention,
-            Func<DateTime> utcNow)
+            Func<DateTime> utcNow, Thumb leftGrip = null)
         {
             if (window == null) throw new ArgumentNullException("window");
             if (header == null) throw new ArgumentNullException("header");
@@ -105,6 +107,12 @@ namespace CornerTodo
             grip.DragStarted += GripStarted;
             grip.DragDelta += GripDelta;
             grip.DragCompleted += GripCompleted;
+            this.leftGrip = leftGrip;
+            if (leftGrip != null) {
+                leftGrip.DragStarted += GripStarted;
+                leftGrip.DragDelta += GripDelta;
+                leftGrip.DragCompleted += GripCompleted;
+            }
             window.MouseEnter += WindowEntered;
             window.MouseLeave += WindowLeft;
             window.MouseMove += WindowPointerMoved;
@@ -299,10 +307,11 @@ namespace CornerTodo
             scheduleSave(); resumeAttention();
         }
 
-        internal void BeginResize()
+        internal void BeginResize(bool resizeFromLeft = false)
         {
             if (!CanUseHost || edgeHidden || collapsed || !grip.IsEnabled || externallyBlocked()) return;
             edgeHideArmed = false; edgeHideDue = null;
+            fromLeft = resizeFromLeft;
             resizing = true; StopAnimation();
         }
 
@@ -310,7 +319,11 @@ namespace CornerTodo
         {
             if (!CanUseHost || !resizing || collapsed || !grip.IsEnabled) return;
             Rect bounds = host.GetBounds(); Rect area = host.WorkArea();
-            bounds.Width = Math.Min(Math.Max(320, bounds.Width + horizontal), Math.Min(area.Width * 0.5, area.Right - bounds.Left - 8));
+            double right = bounds.Right;
+            double room = fromLeft ? right - area.Left - 8 : area.Right - bounds.Left - 8;
+            double requested = bounds.Width + (fromLeft ? -horizontal : horizontal);
+            bounds.Width = Math.Min(Math.Max(320, requested), Math.Max(1, Math.Min(area.Width * 0.5, room)));
+            if (fromLeft) bounds.X = right - bounds.Width;
             bounds.Height = Math.Min(Math.Max(280, bounds.Height + vertical), area.Bottom - bounds.Top - 8);
             bounds.Height = Math.Min(bounds.Height, area.Height * (1100.0 / 1528.0));
             baseWidth = bounds.Width; baseHeight = bounds.Height;
@@ -356,6 +369,9 @@ namespace CornerTodo
             header.MouseLeftButtonDown -= HeaderDown; header.MouseMove -= HeaderMove;
             header.MouseLeftButtonUp -= HeaderUp; header.LostMouseCapture -= LostCapture;
             grip.DragStarted -= GripStarted; grip.DragDelta -= GripDelta; grip.DragCompleted -= GripCompleted;
+            if (leftGrip != null) {
+                leftGrip.DragStarted -= GripStarted; leftGrip.DragDelta -= GripDelta; leftGrip.DragCompleted -= GripCompleted;
+            }
             window.MouseEnter -= WindowEntered; window.MouseLeave -= WindowLeft; window.MouseMove -= WindowPointerMoved;
             if (header.IsMouseCaptured) header.ReleaseMouseCapture();
         }
@@ -363,7 +379,7 @@ namespace CornerTodo
         private bool CanUseHost { get { return !disposed && initialized && !hostLost(); } }
         private void AnimationTick(object sender, EventArgs e) { AdvanceAnimation(); }
         private void EdgeTick(object sender, EventArgs e) { PollEdgeAutoHide(); }
-        private void GripStarted(object sender, DragStartedEventArgs e) { BeginResize(); }
+        private void GripStarted(object sender, DragStartedEventArgs e) { BeginResize(sender == leftGrip); }
         private void GripDelta(object sender, DragDeltaEventArgs e) { ResizeBy(e.HorizontalChange, e.VerticalChange); }
         private void GripCompleted(object sender, DragCompletedEventArgs e) { EndResize(); }
         private void WindowEntered(object sender, MouseEventArgs e)

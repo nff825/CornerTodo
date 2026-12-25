@@ -33,7 +33,7 @@ namespace CornerTodo
         private bool deferredRender;
         private bool resumeQueued;
         private AppearanceSettings appearancePreview;
-        private string dateStamp;
+        private DateTime lastClockUpdate;
         private bool disposed;
         private DispatcherOperation resumeOperation;
         private DispatcherOperation recurrenceOperation;
@@ -104,24 +104,12 @@ namespace CornerTodo
                 AddDroppedFileLinks, ShowStatus);
             interaction = new PanelController(this, panel.Header, panel.Grip, panelHost ?? new DesktopPanelHost(this),
                 delegate { return menuOpen || dialogOpen || applicationInteraction.IsBusy || rowFileDrop.IsActive; },
-                delegate { return HostLost; }, ScheduleSave, ResumeAttention, panelClock ?? delegate { return DateTime.UtcNow; });
+                delegate { return HostLost; }, ScheduleSave, ResumeAttention, panelClock ?? delegate { return DateTime.UtcNow; }, panel.LeftGrip);
             interaction.EdgeHiddenChanged += EdgeHiddenChanged;
             saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(650) };
             saveTimer.Tick += delegate { saveTimer.Stop(); SaveGeometry(); };
             refreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
-            refreshTimer.Tick += delegate {
-                if (dateStamp != DateTime.Now.ToString("yyyyMMddHHmmss")) {
-                    if (InteractionBlocked) {
-                        deferredRender = true;
-                        DateTime now = DateTime.Now;
-                        panel.UpdateHeader(this.state, now, preview, appearancePreview);
-                        panel.UpdateTimes(now);
-                        RefreshTaskWindows(now);
-                    }
-                    else { ProcessRecurrences(false); Render(); }
-                }
-                else UpdateExpansion(false, false);
-            };
+            refreshTimer.Tick += delegate { RefreshClock(DateTime.Now, false); };
             desktopAttachment = new DesktopAttachmentController(this, windowed, DesktopPendingChanged, delegate { return HostLost; });
             if (this.state.Settings.AlwaysOnTop) desktopAttachment.SetFloating(true);
             desktopAttachment.HandleLost += DesktopHandleLost;
@@ -131,7 +119,7 @@ namespace CornerTodo
                 delegate(TodoItem item) { return Execute(delegate { session.SetCompleted(item.Id, true); }, "完成状态未保存。", true); },
                 delegate(Exception error) { Diagnostics.Log("Reminder delivery failed: " + error); ShowStatus("提醒暂未显示，可稍后重试。" + error.Message); },
                 reminderPresenter ?? new ReminderWindowPresenter(delegate { return DesktopHost.WorkArea(this); }, delegate { return DateTime.Now; }),
-                reminderTimer ?? new DispatcherReminderTimer(Dispatcher));
+                reminderTimer ?? new DispatcherReminderTimer(Dispatcher), delegate { return session.Revision; });
             Loaded += LoadedWindow;
             Closed += ClosedWindow;
             PreviewKeyDown += delegate(object sender, KeyEventArgs e) {
@@ -144,6 +132,8 @@ namespace CornerTodo
         private void LoadedWindow(object sender, RoutedEventArgs e)
         {
             Diagnostics.Log("Loaded main window");
+            backupEnabled = !preview;
+            EnsureDailyBackup();
             interaction.Initialize(state.Settings);
             savedBaseline = interaction.BaselineBounds;
             panel.UpdateCollapsed(state, DateTime.Now);
@@ -204,11 +194,32 @@ namespace CornerTodo
             InvalidateVisual(); UpdateLayout();
         }
 
+        internal void RefreshClock(DateTime now, bool offerMissed)
+        {
+            if (disposed || HostLost) return;
+            EnsureDailyBackup();
+            if (!InteractionBlocked) {
+                ProcessRecurrences(offerMissed);
+                if (deferredRender) { Render(); return; }
+            }
+            // Pending order is independent of the clock. Preserve row controls, open
+            // menus and the viewport while the deadline labels and time bars advance.
+            panel.UpdateHeader(state, now, preview, appearancePreview);
+            panel.UpdateTimes(now);
+            if (!InteractionBlocked) {
+                panel.UpdateCollapsed(state, now);
+                UpdateExpansion(false, false);
+            }
+            if (lastClockUpdate.Ticks / TimeSpan.TicksPerMinute != now.Ticks / TimeSpan.TicksPerMinute)
+                RefreshTaskWindows(now);
+            lastClockUpdate = now;
+        }
+
         private void Render()
         {
             rowFileDrop.Clear();
             DateTime now = DateTime.Now;
-            dateStamp = now.ToString("yyyyMMddHHmmss"); deferredRender = false;
+            lastClockUpdate = now; deferredRender = false;
             panel.Render(state, now, preview, appearancePreview);
             Foreground = panel.Palette.Ink;
             UpdateExpansion(false, false);
@@ -294,6 +305,8 @@ namespace CornerTodo
             export.Click += delegate { OpenRecordExport(); }; menu.Items.Add(export);
             var import = new MenuItem { Header = "导入旧数据…", Tag = "import-existing-data", IsEnabled = !preview };
             import.Click += delegate { OpenDataImport(false); }; menu.Items.Add(import);
+            var history = new MenuItem { Header = "恢复历史备份…", Tag = "restore-daily-backup", IsEnabled = !preview };
+            history.Click += delegate { OpenDataImport(false, true); }; menu.Items.Add(history);
             var recurring = new MenuItem { Header = "管理重复任务…", Tag = "recurring-management" };
             recurring.Click += delegate { ManageRecurringTasks(); }; menu.Items.Add(recurring);
             var catchUp = new MenuItem { Header = "处理遗漏周期…", Tag = "recurring-catch-up" };
@@ -784,12 +797,16 @@ namespace CornerTodo
         {
             // Catch only the service operation. A rendering failure must not be
             // reported as a failed save after the service has already committed.
+            long before = session.Revision;
+            EnsureDailyBackup();
             try { operation(); }
             catch (Exception ex) { ShowStatus(failureMessage + ex.Message); return false; }
+            if (!render && session.Revision == before) return true;
             state = session.Snapshot();
             RememberFirstTaskIfNeeded();
             if (render) { panel.StatusText.Visibility = Visibility.Collapsed; Render(); }
             else if (reminders != null) reminders.Refresh();
+            EnsureDailyBackup();
             return true;
         }
         private void ShowStatus(string text) { panel.StatusText.Text = text; panel.StatusText.Visibility = Visibility.Visible; panel.StatusText.ToolTip = text; }
@@ -874,9 +891,7 @@ namespace CornerTodo
                 resumeOperation = null;
                 resumeQueued = false;
                 if (disposed || !interaction.IsReady || HostLost || InteractionBlocked) return;
-                ProcessRecurrences(true);
-                if (deferredRender || dateStamp != DateTime.Now.ToString("yyyyMMddHHmmss")) Render();
-                else UpdateExpansion(false, false);
+                RefreshClock(DateTime.Now, true);
             }));
         }
 

@@ -42,6 +42,7 @@ namespace CornerTodo
         private readonly Func<TodoState> snapshot;
         private readonly Func<bool> blocked;
         private readonly Action stateChanged;
+        private readonly Func<long> revision;
         private readonly Action<TodoItem> view;
         private readonly Func<TodoItem, bool> complete;
         private readonly Action<Exception> report;
@@ -52,16 +53,22 @@ namespace CornerTodo
 
         internal ReminderController(Func<IList<TodoItem>> claim, Func<TodoState> snapshot,
             Func<bool> blocked, Action stateChanged, Action<TodoItem> view, Func<TodoItem, bool> complete,
-            Action<Exception> report, IReminderPresenter presenter, IReminderTimer timer)
+            Action<Exception> report, IReminderPresenter presenter, IReminderTimer timer, Func<long> revision = null)
         {
             if (claim == null || snapshot == null || blocked == null || stateChanged == null || view == null || complete == null || report == null || presenter == null || timer == null)
                 throw new ArgumentNullException("Reminder controller dependencies must be provided.");
             this.claim = claim; this.snapshot = snapshot; this.blocked = blocked; this.stateChanged = stateChanged;
+            this.revision = revision;
             this.view = view; this.complete = complete; this.report = report; this.presenter = presenter; this.timer = timer;
             timer.Tick += CheckNow;
         }
 
         internal int ActiveCount { get { return active.Count; } }
+        internal void ClearPending()
+        {
+            active.Clear();
+            presenter.Clear();
+        }
         internal bool IsRunning { get { return started && !disposed; } }
         internal void Start()
         {
@@ -78,6 +85,7 @@ namespace CornerTodo
                 if (blocked()) { presenter.Hide(); return; }
                 // The session saves every receipt before any UI is displayed.
                 IList<TodoItem> due = null;
+                long before = revision == null ? 0 : revision();
                 try { due = claim(); }
                 catch (Exception error) {
                     // A new receipt save must not prevent retrying an already
@@ -89,8 +97,11 @@ namespace CornerTodo
                     active.RemoveAll(candidate => candidate.Id == item.Id);
                     active.Add(TodoStateCopy.Copy(item));
                 }
-                stateChanged();
-                Prune(); Present();
+                if ((due != null && due.Count > 0) || (revision != null && revision() != before)) {
+                    stateChanged();
+                    Prune();
+                }
+                Present();
             }
             catch (Exception error) { SafeReport(error); }
             finally { checking = false; }
@@ -105,6 +116,7 @@ namespace CornerTodo
 
         private void Prune()
         {
+            if (active.Count == 0) return;
             TodoState current = snapshot();
             for (int index = active.Count - 1; index >= 0; index--) {
                 TodoItem latest = Current(current, active[index]);

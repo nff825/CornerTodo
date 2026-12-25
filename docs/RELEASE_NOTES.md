@@ -2,10 +2,11 @@
 
 每个版本的发布正文分别保存在 `docs/releases/`。创建或修正 GitHub Release 时，打开与目标标签一致的文件，复制该版本的完整正文。
 
-当前 Windows 版本为 [v1.16.1](releases/v1.16.1.md)。
+当前 Windows 版本为 [v1.17.0](releases/v1.17.0.md)。
 
 | 版本标签 | 对应发布正文 |
 | --- | --- |
+| v1.17.0 | [CornerTodo v1.17.0｜界面与交互体验优化](releases/v1.17.0.md) |
 | v1.16.1 | [CornerTodo v1.16.1｜日期、提醒与数据恢复修复](releases/v1.16.1.md) |
 | v1.16.0 | [CornerTodo v1.16.0｜自启动位置与旧数据导入](releases/v1.16.0.md) |
 | v1.15.0 | [CornerTodo v1.15.0｜拖入关联与顶部信息设置](releases/v1.15.0.md) |

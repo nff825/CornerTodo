@@ -46,6 +46,7 @@ internal static class ReminderControllerTests
             Check(fixture.Timer.Starts == 1 && fixture.Presenter.Visible && fixture.Presenter.Items.Count == 2 && fixture.Changed == 1,
                 "Simultaneous reminders were not merged into one presentation.");
             fixture.Controller.Start(); fixture.Timer.Fire();
+            Check(fixture.Changed == 1, "Idle reminder poll triggered an unnecessary rebuild.");
             Check(fixture.Timer.Starts == 1 && fixture.Presenter.Items.Count == 2, "Repeated timer starts duplicated cards.");
             fixture.Presenter.UserDismiss(); fixture.Timer.Fire();
             Check(!fixture.Presenter.Visible && fixture.Controller.ActiveCount == 0 && fixture.State.Items.All(i => !i.IsCompleted),
@@ -139,6 +140,11 @@ internal static class ReminderControllerTests
             Check(presenter.Visible && store.Writes == 1 && window.CurrentState.Items[0].ReminderHandledAt.HasValue,
                 "Main-window reminder wiring did not persist and present a due reminder.");
             Check(!window.CurrentState.Settings.AlwaysOnTop && !window.Topmost, "A reminder changed the main panel's display mode.");
+            var row = window.Panel.List.Children[1];
+            timer.Fire();
+            window.RefreshClock(Now.AddMinutes(1), false);
+            Check(Object.ReferenceEquals(row, window.Panel.List.Children[1]) && store.Writes == 1,
+                "Idle reminder / clock tick rebuilt the list or persisted unchanged data.");
             typeof(MainWindow).GetField("menuOpen", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(window, true);
             window.Reminders.Refresh(); Check(!presenter.Visible, "An open menu failed to defer the card.");
             typeof(MainWindow).GetField("menuOpen", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(window, false);

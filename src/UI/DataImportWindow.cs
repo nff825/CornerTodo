@@ -10,7 +10,8 @@ namespace CornerTodo
     {
         private readonly DataMigrationService service;
         private readonly MigrationDataInfo current;
-        private readonly ComboBox locations = new ComboBox { DisplayMemberPath = "DirectoryPath", Margin = new Thickness(0, 8, 0, 0) };
+        private readonly ComboBox locations = new ComboBox { DisplayMemberPath = "LocationLabel", Margin = new Thickness(0, 8, 0, 0), MinHeight = 30 };
+        private readonly bool history;
         private readonly StackPanel sourceCard = new StackPanel();
         private readonly TextBlock hint = Theme.Text("", 14, Theme.Ink);
         private readonly TextBlock error = Theme.Text("", 13, Theme.Warning);
@@ -19,11 +20,13 @@ namespace CornerTodo
         internal bool UseCurrent { get; private set; }
         internal bool StartedEmpty { get; private set; }
 
-        internal DataImportWindow(DataMigrationService service, MigrationDataInfo current, IList<MigrationDataInfo> candidates)
+        internal DataImportWindow(DataMigrationService service, MigrationDataInfo current, IList<MigrationDataInfo> candidates, bool history = false)
         {
             this.service = service;
             this.current = current;
+            this.history = history;
             Title = "导入旧数据"; Width = 640; Height = 408; MinWidth = 350; MinHeight = 220;
+            if (history) { Title = "恢复历史备份"; Height = 482; }
             if (current.IsDamaged) { Title = "恢复待办数据"; Height = 520; }
             FontFamily = new FontFamily("Microsoft YaHei UI"); Background = Theme.Brush("#F6FAFB");
             Foreground = Theme.Ink; ShowInTaskbar = false; UseLayoutRounding = true;
@@ -33,7 +36,14 @@ namespace CornerTodo
             DockPanel.SetDock(actions, Dock.Bottom); layout.Children.Add(actions);
             var choose = new Button { Content = "选择其他数据文件夹…", Style = Theme.FlatButton(), Margin = new Thickness(0,3,6,3) };
             var keep = new Button { Content = "继续使用当前数据", Style = Theme.FlatButton(), Margin = new Thickness(0,3,3,3) };
+            if (history) {
+                keep.Content = "取消";
+                choose.Visibility = Visibility.Collapsed;
+                import.Content = "备份并恢复";
+                System.Windows.Automation.AutomationProperties.SetName(locations, "选择每日备份");
+            }
             if (current.IsDamaged) {
+                choose.Visibility = Visibility.Visible;
                 keep.Content = "稍后处理";
                 choose.Content = "选择数据或备份…";
                 import.Content = "备份并恢复";
@@ -44,10 +54,11 @@ namespace CornerTodo
             import.Click += delegate { Import(); };
             var body = new StackPanel();
             layout.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = body });
-            var title = Theme.Text(current.IsDamaged ? "待办数据暂时无法读取" : candidates.Count == 0 ? "导入旧待办数据" : "发现旧待办数据", 24, Theme.Ink);
+            var title = Theme.Text(current.IsDamaged ? "待办数据暂时无法读取" : history ? "恢复历史备份" : candidates.Count == 0 ? "导入旧待办数据" : "发现旧待办数据", 24, Theme.Ink);
             title.FontWeight = FontWeights.SemiBold; body.Children.Add(title);
             body.Children.Add(Theme.Text(current.IsDamaged
                 ? "主文件和上次备份都没有可用数据。原文件已保留，恢复前暂停保存。关闭窗口后可从“⋯ → 导入旧数据”继续。"
+                : history ? "每天首次有待办数据时备份一次，保留最近 7 个有备份的日期。请选择要恢复的日期。"
                 : "请选择这份 CornerTodo 要使用的数据。", 14, Theme.Muted));
             body.Children.Add(locations);
             var cards = new Grid { Margin = new Thickness(0, 16, 0, 12) };
@@ -101,13 +112,21 @@ namespace CornerTodo
         private void UpdateSelection()
         {
             var selected = locations.SelectedItem as MigrationDataInfo;
-            locations.Visibility = locations.Items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-            ShowSummary(sourceCard, "旧目录", selected);
+            locations.Visibility = locations.Items.Count > 1 || (history && locations.Items.Count == 1) ? Visibility.Visible : Visibility.Collapsed;
+            bool daily = selected != null && selected.LocationLabel != selected.DirectoryPath;
+            if (history && selected == null) {
+                sourceCard.Children.Clear();
+                sourceCard.Children.Add(Theme.Text("暂无可用的每日备份", 15, Theme.Muted));
+            }
+            else ShowSummary(sourceCard, daily ? "每日备份" : "旧目录", selected);
             error.Text = "";
-            import.IsEnabled = selected != null;
+            import.IsEnabled = selected != null && !(daily && current.SameDataAs(selected));
             hint.Text = current.IsDamaged ? (selected == null
                 ? "请选择旧版 Data 文件夹，或在 ImportBackups 中选择某次备份的 BeforeImport 或 Source 文件夹。"
                 : "将先备份无法读取的原文件，再恢复所选目录中的 " + selected.TaskCount + " 条待办及设置，来源保持不变。")
+                : history && selected == null ? "如需从其他目录找回待办，请使用“⋯ → 导入旧数据”。"
+                : daily && !import.IsEnabled ? "所选备份与当前数据相同，无需恢复。"
+                : daily ? "恢复会先备份当前清单，再用所选日期的待办和设置替换当前内容。两份清单不会合并。"
                 : selected == null ? "可选择旧版的 Data 文件夹，也可从导入前备份恢复。"
                 : current.Exists ? "导入会先备份当前待办与设置，再复制所选目录的数据。导入后显示 " + selected.TaskCount +
                     " 条，原有 " + current.TaskCount + " 条可从备份恢复。"
@@ -151,7 +170,7 @@ namespace CornerTodo
             var selected = locations.SelectedItem as MigrationDataInfo;
             if (selected == null) return;
             try { Imported = service.Import(selected, current); }
-            catch (Exception ex) { error.Text = "导入未完成。" + ex.Message; return; }
+            catch (Exception ex) { error.Text = (history || current.IsDamaged ? "恢复未完成。" : "导入未完成。") + ex.Message; return; }
             DialogResult = true;
         }
     }
