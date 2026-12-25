@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
@@ -15,7 +16,7 @@ namespace CornerTodo
         private readonly CheckBox useDeadline;
         private readonly StackPanel deadlineFields;
         private readonly TextBlock noDeadlineHint;
-        private readonly DatePicker date;
+        private readonly DraftDatePicker date;
         private readonly CheckBox useTime;
         private readonly ComboBox hour;
         private readonly ComboBox minute;
@@ -42,18 +43,58 @@ namespace CornerTodo
         private readonly double fullEditorHeight;
         private readonly CheckBox useRecurrence;
         private readonly StackPanel recurrenceFields;
-        private readonly ComboBox recurrenceFrequency;
+        private RecurrenceFrequency recurrenceFrequency;
+        private readonly FrameworkElement intervalRow;
+        private readonly TextBox intervalDays;
+        private readonly RecurrenceDatesPicker specificDates;
+        private DateTime? firstSelectedDate;
+        private DateTime? deadlineAnchor, ordinaryDeadline, savedRecurringDeadline;
+        private bool hasExplicitAnchor, changingDeadline;
+        private readonly RecurringTaskRule initialRule;
         private readonly StackPanel weekDaysRow;
         private readonly CheckBox[] weekDays = new CheckBox[7];
         private readonly StackPanel monthDayRow;
         private readonly ComboBox monthDay;
-        private readonly DatePicker recurrenceStart;
+        private readonly DraftDatePicker recurrenceStart;
+        private readonly FrameworkElement recurrenceStartRow;
         private readonly TextBlock recurrenceSummary;
+        private readonly Border recurrencePreview;
+        private readonly TextBlock deadlineHint;
         private readonly bool editingRule;
         private readonly Button recoverRecurrence;
         public TaskDraft Result { get; private set; }
         internal Func<string> SaveErrorProvider { get; set; }
         internal Func<bool> RecoverRecurrenceHistory { get; set; }
+
+        // DatePicker silently replaces an invalid entry with the previous selection
+        // on blur. Reject that fallback even if Save runs before the dispatcher.
+        private sealed class DraftDatePicker : DatePicker
+        {
+            private string rejected;
+
+            public DraftDatePicker()
+            {
+                SelectedDateChanged += delegate { rejected = null; };
+                DateValidationError += delegate(object sender, DatePickerDateValidationErrorEventArgs e) {
+                    e.ThrowException = false;
+                    rejected = e.Text;
+                    Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.DataBind, new Action(delegate {
+                        var input = GetTemplateChild("PART_TextBox") as TextBox;
+                        if (rejected == null || input == null) return;
+                        string raw = rejected;
+                        rejected = null;
+                        input.Text = raw;
+                    }));
+                };
+            }
+
+            public bool TryGetDate(out DateTime value)
+            {
+                var input = GetTemplateChild("PART_TextBox") as TextBox;
+                return DateTime.TryParse(rejected ?? (input == null ? Text : input.Text),
+                    CultureInfo.GetCultureInfo("zh-CN"), DateTimeStyles.AllowWhiteSpaces, out value) && rejected == null;
+            }
+        }
 
         public TaskEditor(TodoItem item) : this(item, false) { }
 
@@ -63,9 +104,11 @@ namespace CornerTodo
             : this(item, focusNotes, saveDraft, null, item == null || String.IsNullOrEmpty(item.RecurringRuleId)) { }
 
         internal TaskEditor(TodoItem item, bool focusNotes, Func<TaskDraft, bool> saveDraft,
-            RecurrenceOptions initialRecurrence, bool allowRecurrence, int urgentHours = 24, IFileLinkService fileLinkService = null)
+            RecurrenceOptions initialRecurrence, bool allowRecurrence, int urgentHours = 24, IFileLinkService fileLinkService = null,
+            RecurringTaskRule initialRule = null)
         {
             original = item;
+            this.initialRule = initialRule;
             this.saveDraft = saveDraft;
             quadrantUrgentHours = QuadrantRules.NormalizeUrgentHours(urgentHours);
             DateTime displayedDue = item == null || !item.HasDeadline ? DateTime.Today :
@@ -108,10 +151,17 @@ namespace CornerTodo
             AutomationProperties.SetName(noDeadlineHint, "无截止日期说明"); fields.Children.Add(noDeadlineHint);
             deadlineFields = new StackPanel();
             AutomationProperties.SetName(deadlineFields, "截止日期与时刻设置"); fields.Children.Add(deadlineFields);
-            date = new DatePicker { SelectedDate = displayedDue.Date,
+            date = new DraftDatePicker { SelectedDate = displayedDue.Date,
                 SelectedDateFormat = DatePickerFormat.Long, FontSize = 14, Padding = new Thickness(5),
                 Language = System.Windows.Markup.XmlLanguage.GetLanguage("zh-CN") };
-            date.DateValidationError += delegate(object sender, DatePickerDateValidationErrorEventArgs e) { e.ThrowException = false; };
+            ordinaryDeadline = date.SelectedDate;
+            date.SelectedDateChanged += delegate {
+                if (!changingDeadline) {
+                    ordinaryDeadline = date.SelectedDate; savedRecurringDeadline = null;
+                    if (useRecurrence != null && useRecurrence.IsChecked == true && deadlineAnchor.HasValue) hasExplicitAnchor = true;
+                }
+                UpdateRecurrenceFields();
+            };
             AutomationProperties.SetName(date, "截止日期"); deadlineFields.Children.Add(date);
             var timeRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
             useTime = new CheckBox { Content = "设置具体时刻", IsChecked = item != null && item.HasDeadline && item.HasTime, VerticalAlignment = VerticalAlignment.Center };
@@ -168,17 +218,40 @@ namespace CornerTodo
             }
             recurrenceFields = new StackPanel { Margin = new Thickness(12, 0, 0, 0) };
             AutomationProperties.SetName(recurrenceFields, "重复任务设置"); fields.Children.Add(recurrenceFields);
-            recurrenceFrequency = new ComboBox { MinWidth = 120, HorizontalAlignment = HorizontalAlignment.Left,
-                Padding = new Thickness(7, 5, 7, 5), MaxDropDownHeight = 180 };
-            recurrenceFrequency.Items.Add("每日"); recurrenceFrequency.Items.Add("每周"); recurrenceFrequency.Items.Add("每月");
-            recurrenceFrequency.SelectedIndex = initialRecurrence == null ? 0 : (int)initialRecurrence.Frequency - 1;
-            AutomationProperties.SetName(recurrenceFrequency, "重复方式");
-            recurrenceFields.Children.Add(RecurrenceField("重复方式", recurrenceFrequency));
+            recurrenceFrequency = initialRecurrence == null ? RecurrenceFrequency.Daily : initialRecurrence.Frequency;
+            var modes = new UniformGrid { Columns = 4 };
+            var modeStyle = Theme.SegmentedOption();
+            string[] modeNames = { "按天", "按周", "按月", "指定日期" };
+            for (int index = 0; index < modeNames.Length; index++) {
+                RecurrenceFrequency mode = (RecurrenceFrequency)(index + 1);
+                var option = new RadioButton { Content = modeNames[index], Style = modeStyle, IsChecked = mode == recurrenceFrequency,
+                    FontSize = 12, Padding = new Thickness(1, 6, 1, 6) };
+                AutomationProperties.SetName(option, "重复方式：" + modeNames[index]);
+                option.Checked += delegate {
+                    recurrenceFrequency = mode;
+                    MoveDeadlineAnchor(ActiveStart(), true);
+                    UpdateRecurrenceFields();
+                };
+                modes.Children.Add(option);
+            }
+            var modeLabel = Theme.Text("重复方式", 12, Theme.Muted); modeLabel.Margin = new Thickness(0, 3, 0, 4);
+            recurrenceFields.Children.Add(modeLabel); recurrenceFields.Children.Add(modes);
+            var interval = new StackPanel { Orientation = Orientation.Horizontal };
+            var every = Theme.Text("每", 13, Theme.Ink); every.VerticalAlignment = VerticalAlignment.Center; interval.Children.Add(every);
+            intervalDays = new TextBox { Text = (initialRecurrence == null ? 1 : initialRecurrence.IntervalDays).ToString(CultureInfo.InvariantCulture),
+                Width = 56, Padding = new Thickness(3), TextAlignment = TextAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(7, 0, 0, 0) };
+            AutomationProperties.SetName(intervalDays, "重复间隔天数"); interval.Children.Add(intervalDays);
+            var steppers = new StackPanel(); AddStepButton(steppers, 1); AddStepButton(steppers, -1); interval.Children.Add(steppers);
+            var unit = Theme.Text("天一次", 13, Theme.Ink); unit.Margin = new Thickness(7, 0, 0, 0);
+            unit.VerticalAlignment = VerticalAlignment.Center; interval.Children.Add(unit);
+            intervalRow = RecurrenceField("重复间隔", interval); recurrenceFields.Children.Add(intervalRow);
             weekDaysRow = new StackPanel(); var dayChoices = new UniformGrid { Columns = 7 };
+            Style dayStyle = WeekDayStyle();
             string[] dayLabels = { "日", "一", "二", "三", "四", "五", "六" };
             for (int order = 0; order < 7; order++) {
                 int day = (order + 1) % 7;
-                weekDays[day] = new CheckBox { Content = dayLabels[day], Style = WeekDayStyle(),
+                weekDays[day] = new CheckBox { Content = dayLabels[day], Style = dayStyle,
                     IsChecked = initialRecurrence == null ? day == (int)DateTime.Today.DayOfWeek : (initialRecurrence.WeekDays & (1 << day)) != 0,
                     Margin = new Thickness(0, 0, order == 6 ? 0 : 3, 0) };
                 AutomationProperties.SetName(weekDays[day], "重复星期" + dayLabels[day]);
@@ -197,29 +270,53 @@ namespace CornerTodo
             var shortMonthHint = Theme.Text("短月按当月最后一天生成，下月仍按原定日期。", 11, Theme.Muted);
             shortMonthHint.Margin = new Thickness(0, 3, 0, 6); monthDayRow.Children.Add(shortMonthHint);
             recurrenceFields.Children.Add(monthDayRow);
-            recurrenceStart = new DatePicker { SelectedDate = initialRecurrence == null ? DateTime.Today : initialRecurrence.StartDate,
+            recurrenceStart = new DraftDatePicker { SelectedDate = initialRecurrence == null ? DateTime.Today : initialRecurrence.StartDate,
                 SelectedDateFormat = DatePickerFormat.Long, Padding = new Thickness(5), Language = System.Windows.Markup.XmlLanguage.GetLanguage("zh-CN") };
-            recurrenceStart.DateValidationError += delegate(object sender, DatePickerDateValidationErrorEventArgs e) { e.ThrowException = false; };
             AutomationProperties.SetName(recurrenceStart, "重复开始日期");
-            recurrenceFields.Children.Add(RecurrenceField("开始日期", recurrenceStart));
-            recurrenceSummary = Theme.Text("", 11, Theme.Muted); recurrenceSummary.Margin = new Thickness(0, 3, 0, 2);
-            recurrenceFields.Children.Add(recurrenceSummary);
-            var deadlineHint = Theme.Text("截止日期可不设；设置后，每期按与开始日期的间隔顺延。", 11, Theme.Muted);
+            recurrenceStartRow = RecurrenceField("开始日期", recurrenceStart); recurrenceFields.Children.Add(recurrenceStartRow);
+            var dates = initialRecurrence == null ? null : initialRecurrence.SelectedDates;
+            firstSelectedDate = dates != null && dates.Count > 0 ? (DateTime?)dates[0] : null;
+            deadlineAnchor = ActiveStart();
+            hasExplicitAnchor = editingRule;
+            specificDates = new RecurrenceDatesPicker(dates, firstSelectedDate ?? DateTime.Today, dayStyle);
+            AutomationProperties.SetName(specificDates, "指定日期选择"); recurrenceFields.Children.Add(specificDates);
+            specificDates.SelectionChanged += UpdateSelectedStart;
+            recurrenceSummary = Theme.Text("", 12, Theme.Ink);
+            AutomationProperties.SetName(recurrenceSummary, "接下来三次预览");
+            var previewBody = new StackPanel();
+            var previewHeading = Theme.Text("接下来三次", 11, Theme.Muted); previewHeading.Margin = new Thickness(0, 0, 0, 3);
+            previewBody.Children.Add(previewHeading); previewBody.Children.Add(recurrenceSummary);
+            recurrencePreview = new Border { Background = Theme.Brush("#E7F2F4"), CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(9, 6, 9, 6), Margin = new Thickness(0, 3, 0, 4), Child = previewBody };
+            recurrenceFields.Children.Add(recurrencePreview);
+            deadlineHint = Theme.Text("", 11, Theme.Muted);
             recurrenceFields.Children.Add(deadlineHint);
-            useRecurrence.Checked += delegate { UpdateRecurrenceFields(); };
-            useRecurrence.Unchecked += delegate { UpdateRecurrenceFields(); };
-            recurrenceFrequency.SelectionChanged += delegate { UpdateRecurrenceFields(); };
+            useRecurrence.Checked += delegate {
+                if (savedRecurringDeadline.HasValue) SetDisplayedDeadline(savedRecurringDeadline);
+                MoveDeadlineAnchor(ActiveStart(), false); UpdateRecurrenceFields();
+            };
+            useRecurrence.Unchecked += delegate {
+                savedRecurringDeadline = date.SelectedDate;
+                SetDisplayedDeadline(ordinaryDeadline); UpdateRecurrenceFields();
+            };
+            intervalDays.TextChanged += delegate { UpdateRecurrenceFields(); };
+            intervalDays.PreviewKeyDown += delegate(object sender, KeyEventArgs args) {
+                if (args.Key == Key.Up || args.Key == Key.Down) { StepInterval(args.Key == Key.Up ? 1 : -1); args.Handled = true; }
+            };
             monthDay.SelectionChanged += delegate { UpdateRecurrenceFields(); };
             recurrenceStart.SelectedDateChanged += delegate {
-                if (useDeadline.IsChecked == true && recurrenceStart.SelectedDate.HasValue && date.SelectedDate.HasValue && date.SelectedDate.Value.Date < recurrenceStart.SelectedDate.Value.Date)
-                    date.SelectedDate = recurrenceStart.SelectedDate.Value.Date;
+                hasExplicitAnchor = true;
+                if (recurrenceFrequency != RecurrenceFrequency.SelectedDates) MoveDeadlineAnchor(recurrenceStart.SelectedDate, false);
                 UpdateRecurrenceFields();
             };
+            recurrenceStart.AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler(delegate {
+                if (useRecurrence.IsChecked == true && recurrenceFrequency != RecurrenceFrequency.SelectedDates) UpdateRecurrenceFields();
+            }));
             UpdateRecurrenceFields();
             var priorityLabel = Theme.Text("优先级", 13, Theme.Muted); priorityLabel.Margin = new Thickness(0, 16, 0, 7); fields.Children.Add(priorityLabel);
             var priorities = new Grid();
             for (int i = 0; i < 3; i++) priorities.ColumnDefinitions.Add(new ColumnDefinition());
-            Style priorityStyle = PriorityStyle();
+            Style priorityStyle = Theme.SegmentedOption();
             highPriority = PriorityOption("高", TaskPriority.High, priorityStyle);
             normalPriority = PriorityOption("中", TaskPriority.Normal, priorityStyle);
             lowPriority = PriorityOption("低", TaskPriority.Low, priorityStyle);
@@ -258,13 +355,25 @@ namespace CornerTodo
             fileLinksEditor = new FileLinksEditor(item == null ? null : item.FileLinks,
                 fileLinkService ?? new WindowsFileLinkService(), delegate { return this; });
             fields.Children.Add(fileLinksEditor);
+            AllowDrop = true;
+            PreviewDragEnter += PreviewFileDrag;
+            PreviewDragOver += PreviewFileDrag;
+            PreviewDragLeave += delegate { fileLinksEditor.FinishDrag(); };
+            PreviewDrop += delegate(object sender, DragEventArgs args) {
+                if (!FileLinkDrop.HasPaths(args.Data)) return;
+                DragDropEffects effect = FileLinkDrop.Effect(args.Data, args.AllowedEffects);
+                args.Handled = true;
+                args.Effects = effect != DragDropEffects.None && fileLinksEditor.DropFiles(args.Data) ? effect : DragDropEffects.None;
+                fileLinksEditor.FinishDrag();
+            };
             fileLinksEditor.Expanded += delegate { UpdateEditorHeight(); };
             fileLinksEditor.Collapsed += delegate { UpdateEditorHeight(); };
             fileLinksEditor.LinksChanged += delegate { UpdateEditorHeight(); };
             UpdateEditorHeight();
 
             var quadrantRow = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
-            var quadrantLabel = Theme.Text("归类预览", 12, Theme.Muted);
+            var quadrantLabel = Theme.Text(item != null && item.IsCompleted && item.CompletedAt.HasValue ?
+                "按完成时的紧急程度归类" : "归类预览", 12, Theme.Muted);
             quadrantLabel.Margin = new Thickness(0, 5, 12, 4); quadrantRow.Children.Add(quadrantLabel);
             quadrantPreview = Theme.Text("", 12, Theme.Accent); quadrantPreview.FontWeight = FontWeights.SemiBold;
             AutomationProperties.SetName(quadrantPreview, "四象限归类预览");
@@ -287,6 +396,8 @@ namespace CornerTodo
 
             error = Theme.Text("", 12, Theme.Warning); error.Margin = new Thickness(0, 8, 0, 0);
             AutomationProperties.SetName(error, "待办编辑错误提示");
+            WatchDateError(date, "请选择有效的截止日期。");
+            WatchDateError(recurrenceStart, "请选择有效的重复开始日期。");
             var errorArea = new StackPanel(); errorArea.Children.Add(error);
             recoverRecurrence = new Button { Content = "处理遗漏并保留输入…", Style = Theme.FlatButton(),
                 HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed, Padding = new Thickness(0, 4, 8, 4) };
@@ -319,6 +430,15 @@ namespace CornerTodo
             };
             CommandBindings.Add(new CommandBinding(ApplicationCommands.Save, delegate(object sender, ExecutedRoutedEventArgs e) { Save(); e.Handled = true; }));
             InputBindings.Add(new KeyBinding(ApplicationCommands.Save, new KeyGesture(Key.Enter, ModifierKeys.Control)));
+        }
+
+        private void WatchDateError(DraftDatePicker picker, string message)
+        {
+            picker.DateValidationError += delegate { error.Text = message; };
+            picker.AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler(delegate {
+                DateTime value;
+                if (error.Text == message && picker.TryGetDate(out value)) error.Text = "";
+            }));
         }
 
         private static void Add(Grid grid, UIElement element, int row) { Grid.SetRow(element, row); grid.Children.Add(element); }
@@ -409,11 +529,15 @@ namespace CornerTodo
             if (reminderSummary == null || reminderFields.Visibility != Visibility.Visible) return;
             int lead, selectedHour, selectedMinute; DateTime selected;
             if (!TryReminderLead(out lead)) { reminderSummary.Text = "请填写有效的天数、小时数和分钟数。"; reminderSummary.Foreground = Theme.Warning; return; }
-            if (!DateTime.TryParse(date.Text, CultureInfo.GetCultureInfo("zh-CN"), DateTimeStyles.AllowWhiteSpaces, out selected)
+            if (!date.TryGetDate(out selected)
                 || !TryTimePart(hour, 23, out selectedHour) || !TryTimePart(minute, 59, out selectedMinute)) {
                 reminderSummary.Text = "请先填写有效的截止日期和具体时刻。"; reminderSummary.Foreground = Theme.Warning; return;
             }
             DateTime due = selected.Date.AddHours(selectedHour).AddMinutes(selectedMinute);
+            string issue;
+            if (!TryPreviewDeadline(ref due, out issue)) {
+                reminderSummary.Text = issue; reminderSummary.Foreground = Theme.Warning; return;
+            }
             DateTime? reminderAt = ReminderRules.GetReminderTime(new TodoItem { HasDeadline = true, HasTime = true, DueDate = due,
                 ReminderEnabled = true, ReminderMinutesBefore = lead });
             if (!reminderAt.HasValue) { reminderSummary.Text = "提前时长超出可用日期范围，请减少。"; reminderSummary.Foreground = Theme.Warning; return; }
@@ -430,15 +554,6 @@ namespace CornerTodo
             AutomationProperties.SetName(option, "优先级：" + label); return option;
         }
 
-        private static Style PriorityStyle()
-        {
-            return (Style)System.Windows.Markup.XamlReader.Parse(@"<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='RadioButton'>
-<Setter Property='Foreground' Value='#173D4F'/><Setter Property='Background' Value='#FFFFFF'/><Setter Property='BorderBrush' Value='#BDD0D8'/><Setter Property='Padding' Value='12,7'/><Setter Property='HorizontalContentAlignment' Value='Center'/>
-<Setter Property='Template'><Setter.Value><ControlTemplate TargetType='RadioButton'><Border x:Name='surface' CornerRadius='4' BorderThickness='1' BorderBrush='{TemplateBinding BorderBrush}' Background='{TemplateBinding Background}' Padding='{TemplateBinding Padding}'><ContentPresenter HorizontalAlignment='{TemplateBinding HorizontalContentAlignment}' RecognizesAccessKey='True'/></Border>
-<ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='surface' Property='BorderBrush' Value='#187C87'/></Trigger><Trigger Property='IsChecked' Value='True'><Setter Property='Background' Value='#187C87'/><Setter Property='Foreground' Value='White'/><Setter Property='BorderBrush' Value='#187C87'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='surface' Property='BorderBrush' Value='#0C5363'/><Setter TargetName='surface' Property='BorderThickness' Value='2'/></Trigger><Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='0.5'/></Trigger></ControlTemplate.Triggers>
-</ControlTemplate></Setter.Value></Setter></Style>");
-        }
-
         private void UpdateNotesCount()
         {
             notesCount.Text = "仅在详情中显示 · " + notes.Text.Length.ToString(CultureInfo.InvariantCulture) + " / " + TodoRules.MaxNotesLength.ToString(CultureInfo.InvariantCulture);
@@ -452,7 +567,7 @@ namespace CornerTodo
             DateTime due = DateTime.MinValue;
             if (hasDeadline) {
                 DateTime selected;
-                if (String.IsNullOrWhiteSpace(date.Text) || !DateTime.TryParse(date.Text, CultureInfo.GetCultureInfo("zh-CN"), DateTimeStyles.AllowWhiteSpaces, out selected)) {
+                if (!date.TryGetDate(out selected)) {
                     quadrantPreview.Text = "请先填写有效截止日期"; quadrantPreview.Foreground = Theme.Warning; return;
                 }
                 due = selected.Date;
@@ -464,10 +579,13 @@ namespace CornerTodo
                     due = due.AddHours(selectedHour).AddMinutes(selectedMinute);
                 }
                 due = PreserveOriginalDeadline(due, hasTime);
+                string issue;
+                if ((original == null || !original.IsCompleted) && !TryPreviewDeadline(ref due, out issue)) {
+                    quadrantPreview.Text = issue; quadrantPreview.Foreground = Theme.Warning; return;
+                }
             }
-            // Preview the editable draft, including completed occurrences. The
-            // original task and its completion timestamp are never classified.
             var preview = new TodoItem { IsImportant = important.IsChecked == true, HasDeadline = hasDeadline,
+                IsCompleted = original != null && original.IsCompleted, CompletedAt = original == null ? null : original.CompletedAt,
                 HasTime = hasTime, DueDate = due };
             quadrantPreview.Text = QuadrantRules.Label(QuadrantRules.Classify(preview, DateTime.Now, quadrantUrgentHours));
             quadrantPreview.Foreground = Theme.Accent;
@@ -488,13 +606,15 @@ namespace CornerTodo
             bool enabled = useDeadline.IsChecked == true;
             deadlineFields.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
             noDeadlineHint.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
+            if (deadlineHint != null && useRecurrence.IsChecked == true) MoveDeadlineAnchor(ActiveStart(), false);
+            UpdateRecurrenceFields();
             UpdateReminderAvailability();
             UpdateEditorHeight();
         }
 
         private void UpdateEditorHeight()
         {
-            double extra = useRecurrence != null && useRecurrence.IsChecked == true ? (recurrenceFrequency != null && recurrenceFrequency.SelectedIndex == 0 ? 118 : 172) : 0;
+            double extra = useRecurrence != null && useRecurrence.IsChecked == true ? (recurrenceFrequency == RecurrenceFrequency.SelectedDates ? 340 : 215) : 0;
             if (reminderFields != null && reminderFields.Visibility == Visibility.Visible) extra += 92;
             if (reminderAvailability != null && reminderAvailability.Visibility == Visibility.Visible) extra += 18;
             if (fileLinksEditor != null && fileLinksEditor.IsExpanded) extra += Math.Min(220, 84 + fileLinksEditor.FileLinks.Count * 64);
@@ -503,13 +623,152 @@ namespace CornerTodo
 
         private void UpdateRecurrenceFields()
         {
-            if (recurrenceFields == null || recurrenceSummary == null) return;
+            if (recurrenceFields == null || deadlineHint == null) return;
             recurrenceFields.Visibility = useRecurrence.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-            weekDaysRow.Visibility = recurrenceFrequency.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
-            monthDayRow.Visibility = recurrenceFrequency.SelectedIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
-            var options = ReadRecurrenceOptions();
-            recurrenceSummary.Text = options == null ? "" : RecurringTasks.Label(options) + "生成一次";
+            intervalRow.Visibility = recurrenceFrequency == RecurrenceFrequency.Daily ? Visibility.Visible : Visibility.Collapsed;
+            weekDaysRow.Visibility = recurrenceFrequency == RecurrenceFrequency.Weekly ? Visibility.Visible : Visibility.Collapsed;
+            monthDayRow.Visibility = recurrenceFrequency == RecurrenceFrequency.Monthly ? Visibility.Visible : Visibility.Collapsed;
+            bool specified = recurrenceFrequency == RecurrenceFrequency.SelectedDates;
+            specificDates.Visibility = specified ? Visibility.Visible : Visibility.Collapsed;
+            recurrenceStartRow.Visibility = recurrencePreview.Visibility = specified ? Visibility.Collapsed : Visibility.Visible;
+            if (specified && useRecurrence.IsChecked == true) specificDates.EnsureCalendar(recurrenceStart.SelectedDate ?? DateTime.Today);
+            if (!specified && useRecurrence.IsChecked == true) {
+                RecurringTaskRule rule;
+                string issue = BuildPreviewRule(date.SelectedDate, out rule);
+                recurrenceSummary.Text = issue ?? UpcomingDates(rule);
+            }
+            deadlineHint.Text = specified ? "设置截止日期后，每期按与首个选定日期的间隔顺延。" : "设置截止日期后，每期按与开始日期的间隔顺延。";
+            deadlineHint.Visibility = useDeadline.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            UpdateReminderPreview();
+            if (quadrantPreview != null) UpdateQuadrantPreview();
             UpdateEditorHeight();
+        }
+
+        private string BuildPreviewRule(DateTime? due, out RecurringTaskRule rule)
+        {
+            rule = null;
+            RecurrenceOptions options = ReadRecurrenceOptions();
+            if (options.IntervalDays < 1) return "请输入正整数天数。";
+            if (options.Frequency == RecurrenceFrequency.Weekly && options.WeekDays == 0) return "请选择重复星期。";
+            if (options.Frequency == RecurrenceFrequency.SelectedDates) {
+                if (!firstSelectedDate.HasValue) return "请选择重复日期。";
+            } else {
+                DateTime start;
+                if (!recurrenceStart.TryGetDate(out start)) return "请选择有效的开始日期。";
+                options.StartDate = start.Date;
+            }
+            if (initialRule != null && initialRule.IsPaused) return "当前规则已暂停，恢复后按所选日期生成。";
+            DateTime today = DateTime.Today;
+            bool scheduled = useDeadline.IsChecked == true && due.HasValue;
+            if (scheduled && due.Value.Date < options.StartDate.Date) return "截止日期不能早于重复开始日期。";
+            rule = new RecurringTaskRule { Recurrence = options, HasDeadline = scheduled,
+                DeadlineOffsetDays = scheduled ? (due.Value.Date - options.StartDate.Date).Days : 0,
+                DeadlineTimeTicks = scheduled ? due.Value.TimeOfDay.Ticks : 0 };
+            if (editingRule) {
+                rule.ProcessedThrough = initialRule != null && initialRule.ProcessedThrough.GetValueOrDefault() > today ? initialRule.ProcessedThrough : today;
+                if (initialRule != null) rule.PreparedOccurrences = initialRule.PreparedOccurrences;
+            }
+            return null;
+        }
+
+        private bool TryPreviewDeadline(ref DateTime due, out string issue)
+        {
+            issue = null;
+            if (useRecurrence == null || useRecurrence.IsChecked != true || deadlineHint == null) return true;
+            RecurringTaskRule rule;
+            issue = BuildPreviewRule(due.Kind == DateTimeKind.Utc ? due.ToLocalTime() : due, out rule);
+            if (issue != null) return false;
+            DateTime? day = !editingRule && original != null
+                ? RecurringTasks.NextOnOrAfter(rule, rule.Recurrence.StartDate)
+                : RecurringTasks.NextOccurrence(rule, DateTime.Today);
+            if (!day.HasValue) { issue = "没有后续日期"; return false; }
+            due = RecurringTasks.OccurrenceDeadline(rule, day.Value);
+            return true;
+        }
+
+        private static string UpcomingDates(RecurringTaskRule rule)
+        {
+            DateTime today = DateTime.Today;
+            var dates = new List<string>(3);
+            DateTime from = today;
+            int previousYear = today.Year;
+            for (int index = 0; index < 3; index++) {
+                DateTime? result = RecurringTasks.NextOccurrence(rule, from);
+                if (!result.HasValue) break;
+                DateTime day = result.Value;
+                dates.Add(day.ToString(day.Year == previousYear ? "M月d日" : "yyyy年M月d日", CultureInfo.InvariantCulture) +
+                    "（周" + "日一二三四五六"[(int)day.DayOfWeek] + "）");
+                previousYear = day.Year;
+                if (day == DateTime.MaxValue.Date) break;
+                from = day.AddDays(1);
+            }
+            return dates.Count == 0 ? "没有后续日期" : String.Join("  ›  ", dates);
+        }
+
+        private void AddStepButton(Panel panel, int delta)
+        {
+            var button = new Button { Content = delta > 0 ? "▴" : "▾", FontSize = 10, Padding = new Thickness(0),
+                Width = 20, Height = 15, Background = Brushes.White, BorderBrush = Theme.Brush("#BDD0D8") };
+            AutomationProperties.SetName(button, delta > 0 ? "增加重复间隔" : "减少重复间隔");
+            button.Click += delegate { StepInterval(delta); }; panel.Children.Add(button);
+        }
+
+        private void StepInterval(int delta)
+        {
+            int number = ReadInterval();
+            if (number == 0) number = 1;
+            else if ((delta < 0 && number > 1) || (delta > 0 && number < Int32.MaxValue)) number += delta;
+            intervalDays.Text = number.ToString(CultureInfo.InvariantCulture);
+        }
+
+        private int ReadInterval()
+        {
+            int number;
+            return Int32.TryParse(intervalDays.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out number) && number > 0 ? number : 0;
+        }
+
+        private DateTime? ActiveStart()
+        {
+            return recurrenceFrequency == RecurrenceFrequency.SelectedDates ? firstSelectedDate : recurrenceStart.SelectedDate;
+        }
+
+        private void SetDisplayedDeadline(DateTime? value)
+        {
+            changingDeadline = true;
+            try { date.SelectedDate = value; }
+            finally { changingDeadline = false; }
+        }
+
+        private void MoveDeadlineAnchor(DateTime? start, bool keepOffset)
+        {
+            // Keep the last anchor while a finite selection is temporarily empty.
+            if (!start.HasValue) return;
+            if (useDeadline.IsChecked == true && date.SelectedDate.HasValue && useRecurrence.IsChecked == true) {
+                DateTime due = date.SelectedDate.Value.Date;
+                if (keepOffset && hasExplicitAnchor && deadlineAnchor.HasValue && start != deadlineAnchor) {
+                    int offset = Math.Max(0, (due - deadlineAnchor.Value).Days);
+                    SetDisplayedDeadline(start.Value.AddDays(Math.Min(offset, (DateTime.MaxValue.Date - start.Value).Days)));
+                } else if (due < start.Value) SetDisplayedDeadline(start);
+            }
+            deadlineAnchor = start;
+        }
+
+        private void PreviewFileDrag(object sender, DragEventArgs args)
+        {
+            if (!FileLinkDrop.HasPaths(args.Data)) return;
+            args.Effects = FileLinkDrop.Effect(args.Data, args.AllowedEffects);
+            args.Handled = true;
+            if (args.Effects != DragDropEffects.None) fileLinksEditor.ShowDropTarget();
+            else fileLinksEditor.FinishDrag();
+        }
+
+        private void UpdateSelectedStart()
+        {
+            var dates = specificDates.SelectedDates;
+            firstSelectedDate = dates.Count == 0 ? (DateTime?)null : dates[0];
+            MoveDeadlineAnchor(firstSelectedDate, true);
+            if (firstSelectedDate.HasValue) hasExplicitAnchor = true;
+            UpdateRecurrenceFields();
         }
 
         private RecurrenceOptions ReadRecurrenceOptions()
@@ -517,9 +776,12 @@ namespace CornerTodo
             if (useRecurrence.IsChecked != true) return null;
             int selectedDays = 0;
             for (int day = 0; day < weekDays.Length; day++) if (weekDays[day] != null && weekDays[day].IsChecked == true) selectedDays |= 1 << day;
-            return new RecurrenceOptions { Frequency = (RecurrenceFrequency)(recurrenceFrequency.SelectedIndex + 1),
+            return new RecurrenceOptions { Frequency = recurrenceFrequency,
+                IntervalDays = recurrenceFrequency == RecurrenceFrequency.Daily ? ReadInterval() : 1,
+                SelectedDates = recurrenceFrequency == RecurrenceFrequency.SelectedDates ? specificDates.SelectedDates : new List<DateTime>(),
                 WeekDays = selectedDays, DayOfMonth = monthDay.SelectedIndex == 31 ? 31 : monthDay.SelectedIndex + 1,
-                UseLastDay = monthDay.SelectedIndex == 31, StartDate = recurrenceStart.SelectedDate ?? DateTime.Today };
+                UseLastDay = monthDay.SelectedIndex == 31,
+                StartDate = (recurrenceFrequency == RecurrenceFrequency.SelectedDates ? firstSelectedDate : recurrenceStart.SelectedDate) ?? DateTime.Today };
         }
 
         private static FrameworkElement RecurrenceField(string title, UIElement control)
@@ -550,7 +812,7 @@ namespace CornerTodo
             if (hasDeadline)
             {
                 DateTime selected;
-                if (String.IsNullOrWhiteSpace(date.Text) || !DateTime.TryParse(date.Text, CultureInfo.GetCultureInfo("zh-CN"), DateTimeStyles.AllowWhiteSpaces, out selected))
+                if (!date.TryGetDate(out selected))
                 { error.Text = "请选择有效的截止日期。"; date.Focus(); return; }
                 due = selected.Date;
                 if (hasTime)
@@ -571,13 +833,21 @@ namespace CornerTodo
             TaskPriority priority = highPriority.IsChecked == true ? TaskPriority.High : lowPriority.IsChecked == true ? TaskPriority.Low : TaskPriority.Normal;
             RecurrenceOptions recurrence = ReadRecurrenceOptions();
             if (recurrence != null) {
-                DateTime start;
-                if (String.IsNullOrWhiteSpace(recurrenceStart.Text) || !DateTime.TryParse(recurrenceStart.Text, CultureInfo.GetCultureInfo("zh-CN"), DateTimeStyles.AllowWhiteSpaces, out start))
-                { error.Text = "请选择有效的重复开始日期。"; recurrenceStart.Focus(); return; }
-                recurrence.StartDate = start.Date;
+                if (recurrence.Frequency == RecurrenceFrequency.SelectedDates) {
+                    if (recurrence.SelectedDates.Count == 0) {
+                        error.Text = "请至少选择一个重复日期。"; specificDates.BringIntoView(); return;
+                    }
+                } else {
+                    DateTime start;
+                    if (!recurrenceStart.TryGetDate(out start))
+                    { error.Text = "请选择有效的重复开始日期。"; recurrenceStart.Focus(); return; }
+                    recurrence.StartDate = start.Date;
+                }
+                if (recurrence.IntervalDays < 1)
+                { error.Text = "请输入有效的正整数天数。"; intervalDays.Focus(); return; }
                 if (recurrence.Frequency == RecurrenceFrequency.Weekly && recurrence.WeekDays == 0)
                 { error.Text = "请至少选择一个重复星期。"; weekDays[1].Focus(); return; }
-                if (hasDeadline && due.Date < start.Date)
+                if (hasDeadline && RecurringTasks.LocalDate(due) < recurrence.StartDate)
                 { error.Text = "截止日期不能早于重复开始日期；也可取消设置截止日期。"; date.Focus(); return; }
             }
             bool reminderEnabled = hasTime && useReminder.IsChecked == true;

@@ -24,6 +24,8 @@ internal static class TaskEditorTests
         OptionalDeadlineDrafts();
         SaveDraftAndPreserveInput();
         ValidationAndClearing();
+        InvalidDateOnBlur();
+        WeeklyReminderPreview();
         PersistenceFailureAndRetry();
         CancelAndSmallLayout();
         Console.WriteLine("PASS: task editor optional-deadline/time-picker/notes/priority behaviors, " + checks + " checks (unshown WPF windows).");
@@ -46,7 +48,8 @@ internal static class TaskEditorTests
             Assert(host.Find<RadioButton>("优先级：中").IsChecked == true, "New task priority should be normal.");
             Assert(host.Find<TextBox>("备注，选填").Text.Length == 0, "New task notes should be empty.");
             Assert(FocusManager.GetFocusedElement(editor) == host.Find<TextBox>("待办事项"), "New task entry should focus its task text.");
-            Assert(host.All<RadioButton>().Select(button => Convert.ToString(button.Content)).SequenceEqual(new[] { "高", "中", "低" }),
+            Assert(host.All<RadioButton>().Where(button => AutomationProperties.GetName(button).StartsWith("优先级："))
+                .Select(button => Convert.ToString(button.Content)).SequenceEqual(new[] { "高", "中", "低" }),
                 "Priority options must be short Chinese labels without P codes.");
             Assert(host.Find<Button>("取消编辑待办").IsCancel, "Escape should remain available through the cancel button.");
             KeyBinding shortcut = editor.InputBindings.OfType<KeyBinding>().Single(binding => binding.Command == ApplicationCommands.Save);
@@ -283,6 +286,52 @@ internal static class TaskEditorTests
             host.Find<TextBox>("备注，选填").Clear();
             Click(host.Find<Button>("保存待办"), true);
             Assert(editor.Result != null && editor.Result.Notes == "", "Clearing notes should return an empty value for persistence.");
+        });
+    }
+
+    private static void InvalidDateOnBlur()
+    {
+        foreach (string field in new[] { "截止日期", "重复开始日期" }) {
+            int calls = 0;
+            WithEditor(null, false, delegate(TaskDraft draft) { calls++; return false; }, delegate(TaskEditor editor, LayoutHost host) {
+                host.Find<TextBox>("待办事项").Text = "校验日期";
+                if (field == "重复开始日期") host.Find<CheckBox>("重复任务").IsChecked = true;
+                host.Layout();
+                DatePicker picker = host.Find<DatePicker>(field);
+                var box = (TextBox)picker.Template.FindName("PART_TextBox", picker);
+                box.Text = "2027-02-30";
+                ApplicationCommands.Save.Execute(null, editor);
+                Assert(calls == 0 && host.Find<TextBlock>("待办编辑错误提示").Text.Contains(field),
+                    "The keyboard save command bypassed date validation.");
+                box.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent, box));
+                Click(host.Find<Button>("保存待办"), false);
+                host.Layout();
+                Assert(calls == 0 && box.Text == "2027-02-30", field + " silently reverted to the previous date.");
+                Assert(host.Find<TextBlock>("待办编辑错误提示").Text.Contains(field), "Date error disappeared after focus change.");
+                Click(host.Find<Button>("保存待办"), false);
+                Assert(calls == 0, "Invalid input was accepted on retry.");
+                picker.SelectedDate = DateTime.Today.AddDays(-1); host.Layout();
+                Assert(host.Find<TextBlock>("待办编辑错误提示").Text == "", "Correction left a stale validation error.");
+                Click(host.Find<Button>("保存待办"), false);
+                Assert(calls == 1, field + " did not recover after calendar selection.");
+            });
+        }
+    }
+
+    private static void WeeklyReminderPreview()
+    {
+        WithEditor(null, false, delegate(TaskEditor editor, LayoutHost host) {
+            DateTime monday = DateTime.Today.AddDays(8 - (int)DateTime.Today.DayOfWeek);
+            host.Find<CheckBox>("设置具体时刻").IsChecked = true;
+            host.Find<CheckBox>("提醒我").IsChecked = true;
+            host.Find<CheckBox>("重复任务").IsChecked = true;
+            host.Find<RadioButton>("重复方式：按周").IsChecked = true;
+            host.Find<DatePicker>("重复开始日期").SelectedDate = monday;
+            host.Find<DatePicker>("截止日期").SelectedDate = monday.AddDays(1);
+            foreach (char day in "日一二三四五六") host.Find<CheckBox>("重复星期" + day).IsChecked = day == '五';
+            host.Layout();
+            string expected = monday.AddDays(5).ToString("M月d日", CultureInfo.InvariantCulture) + " 17:45";
+            Assert(host.Find<TextBlock>("提醒时间预览").Text.Contains(expected), "Reminder preview ignored weekday or offset.");
         });
     }
 

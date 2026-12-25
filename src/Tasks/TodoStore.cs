@@ -24,6 +24,13 @@ namespace CornerTodo
 
         public string DataFilePath { get; private set; }
         public string LoadWarning { get; private set; }
+        public bool RecoveryRequired { get; private set; }
+
+        internal void AcceptCommittedRecovery()
+        {
+            RecoveryRequired = false;
+            LoadWarning = null;
+        }
 
         public TodoState Load()
         {
@@ -31,16 +38,17 @@ namespace CornerTodo
             string backupPath = DataFilePath + ".bak";
             bool hasMain = File.Exists(DataFilePath);
             bool hasBackup = File.Exists(backupPath);
-            if (!hasMain && !hasBackup) return new TodoState();
+            if (!hasMain && !hasBackup) { RecoveryRequired = false; return new TodoState(); }
 
             TodoState state;
             string mainError = null;
-            if (hasMain && TryRead(DataFilePath, out state, out mainError)) return state;
+            if (hasMain && TryRead(DataFilePath, out state, out mainError)) { RecoveryRequired = false; return state; }
 
             string preservedMain = hasMain ? PreserveDamagedFile(DataFilePath) : null;
             string backupError = null;
             if (hasBackup && TryRead(backupPath, out state, out backupError))
             {
+                RecoveryRequired = false;
                 LoadWarning = hasMain
                     ? "待办数据损坏，已从上一次备份恢复。损坏文件保留在：" + preservedMain
                     : "待办数据文件缺失，已从上一次备份恢复。";
@@ -59,8 +67,9 @@ namespace CornerTodo
                 return state;
             }
 
+            RecoveryRequired = true;
             string preservedBackup = hasBackup ? PreserveDamagedFile(backupPath) : null;
-            LoadWarning = "未找到可用的待办数据，当前显示为空列表。原始文件已保留";
+            LoadWarning = "未找到可用的待办数据，已暂停保存。原始文件已保留";
             if (preservedMain != null) LoadWarning += "：" + preservedMain;
             if (preservedBackup != null) LoadWarning += "；" + preservedBackup;
             LoadWarning += "。";
@@ -71,19 +80,23 @@ namespace CornerTodo
 
         public void Save(TodoState state)
         {
-            Validate(state);
+            if (RecoveryRequired) throw new InvalidOperationException("数据尚未恢复，已暂停保存。请先从“导入旧数据”恢复或选择新建清单。");
             WriteAtomic(state, true);
+        }
+
+        internal byte[] SerializeDocument(TodoState state)
+        {
+            Validate(state);
+            return Utf8.GetBytes(serializer.Serialize(ToJson(state)));
         }
 
         private void WriteAtomic(TodoState state, bool keepPrevious)
         {
-            Validate(state);
-            string json = serializer.Serialize(ToJson(state));
+            byte[] bytes = SerializeDocument(state);
             Directory.CreateDirectory(directory);
             string temporaryPath = Path.Combine(directory, ".todos-" + Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
-                byte[] bytes = Utf8.GetBytes(json);
                 using (FileStream stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
                     stream.Write(bytes, 0, bytes.Length);
@@ -111,13 +124,20 @@ namespace CornerTodo
 
         private bool TryRead(string path, out TodoState state, out string error)
         {
+            using (var reader = new StreamReader(path, Utf8, true))
+                return TryReadDocument(reader, out state, out error);
+        }
+
+        // Reads a supplied snapshot, without running Load's repair/write-back steps.
+        internal bool TryReadDocument(TextReader reader, out TodoState state, out string error)
+        {
             state = null;
             error = null;
             try
             {
                 // Access failures are surfaced to the caller. Invalid UTF-8 is treated as
                 // damaged data, so its original bytes can be preserved and a backup tried.
-                string json = File.ReadAllText(path, Utf8);
+                string json = reader.ReadToEnd();
                 object parsed = serializer.DeserializeObject(json);
                 IDictionary<string, object> root = AsObject(parsed, "数据根节点");
                 state = FromJson(root);
@@ -162,7 +182,7 @@ namespace CornerTodo
                     { "DueDate", item.HasDeadline ? DateText(item.DueDate) : null }, { "HasTime", item.HasTime },
                     { "DeadlineSetAt", item.DeadlineSetAt.HasValue ? DateText(item.DeadlineSetAt.Value) : null },
                     { "RecurringRuleId", item.RecurringRuleId },
-                    { "OccurrenceDate", item.OccurrenceDate.HasValue ? DateText(item.OccurrenceDate.Value) : null },
+                    { "OccurrenceDate", item.OccurrenceDate.HasValue ? CalendarDateText(item.OccurrenceDate.Value) : null },
                     { "RepeatLabel", item.RepeatLabel },
                     { "ReminderEnabled", item.ReminderEnabled }, { "ReminderMinutesBefore", item.ReminderMinutesBefore },
                     { "ReminderPlanId", item.ReminderPlanId },
@@ -180,13 +200,14 @@ namespace CornerTodo
                     { "HasDeadline", rule.HasDeadline }, { "HasTime", rule.HasTime },
                     { "DeadlineOffsetDays", rule.DeadlineOffsetDays }, { "DeadlineTimeTicks", rule.DeadlineTimeTicks },
                     { "IsPaused", rule.IsPaused }, { "IsStopped", rule.IsStopped },
-                    { "ProcessedThrough", rule.ProcessedThrough.HasValue ? DateText(rule.ProcessedThrough.Value) : null },
+                    { "ProcessedThrough", rule.ProcessedThrough.HasValue ? CalendarDateText(rule.ProcessedThrough.Value) : null },
                     { "ReminderEnabled", rule.ReminderEnabled }, { "ReminderMinutesBefore", rule.ReminderMinutesBefore },
                     { "ReminderSetAt", rule.ReminderSetAt.HasValue ? DateText(rule.ReminderSetAt.Value) : null },
-                    { "PreparedOccurrences", rule.PreparedOccurrences.ConvertAll(DateText) },
+                    { "PreparedOccurrences", rule.PreparedOccurrences.ConvertAll(CalendarDateText) },
                     { "Recurrence", new Dictionary<string, object> {
                         { "Frequency", (int)repeat.Frequency }, { "WeekDays", repeat.WeekDays },
-                        { "DayOfMonth", repeat.DayOfMonth }, { "UseLastDay", repeat.UseLastDay }, { "StartDate", DateText(repeat.StartDate) }
+                        { "IntervalDays", repeat.IntervalDays }, { "SelectedDates", repeat.SelectedDates.ConvertAll(CalendarDateText) },
+                        { "DayOfMonth", repeat.DayOfMonth }, { "UseLastDay", repeat.UseLastDay }, { "StartDate", CalendarDateText(repeat.StartDate) }
                     } }
                 });
             }
@@ -213,7 +234,8 @@ namespace CornerTodo
                                 { "BackgroundColor", appearance.BackgroundColor },
                                 { "PrimaryTextColor", appearance.PrimaryTextColor },
                                 { "SecondaryTextColor", appearance.SecondaryTextColor },
-                                { "TextScale", appearance.TextScale }
+                                { "TextScale", appearance.TextScale }, { "ShowPanelTitle", appearance.ShowPanelTitle },
+                                { "ShowTodayDate", appearance.ShowTodayDate }, { "UrgencySummaryMode", (int)appearance.UrgencySummaryMode }
                             }
                         }
                     }
@@ -293,11 +315,16 @@ namespace CornerTodo
                         ReminderSetAt = OptionalDate(fields, "ReminderSetAt"),
                         Recurrence = new RecurrenceOptions {
                             Frequency = (RecurrenceFrequency)Integer(repeat, "Frequency", 0),
+                            IntervalDays = Integer(repeat, "IntervalDays", 1),
                             WeekDays = Integer(repeat, "WeekDays", 2), DayOfMonth = Integer(repeat, "DayOfMonth", 1),
                             UseLastDay = Boolean(repeat, "UseLastDay", false), StartDate = RequiredDate(repeat, "StartDate")
                         }
                     };
                     object cursor;
+                    if (repeat.TryGetValue("SelectedDates", out cursor)) {
+                        if (!(cursor is IEnumerable) || cursor is string || cursor is IDictionary) throw new InvalidDataException("指定日期列表无效。");
+                        foreach (object date in (IEnumerable)cursor) rule.Recurrence.SelectedDates.Add(ParseDate(date, "SelectedDates"));
+                    }
                     if (fields.TryGetValue("ProcessedThrough", out cursor) && cursor != null) rule.ProcessedThrough = ParseDate(cursor, "ProcessedThrough");
                     if (fields.TryGetValue("PreparedOccurrences", out cursor) && cursor != null) {
                         if (!(cursor is IEnumerable) || cursor is string || cursor is IDictionary) throw new InvalidDataException("提前生成的周期列表无效。");
@@ -360,6 +387,10 @@ namespace CornerTodo
             if (fields.TryGetValue("BackgroundColor", out field)) appearance.BackgroundColor = field as string;
             if (fields.TryGetValue("PrimaryTextColor", out field)) appearance.PrimaryTextColor = field as string;
             if (fields.TryGetValue("SecondaryTextColor", out field)) appearance.SecondaryTextColor = field as string;
+            if (fields.TryGetValue("ShowPanelTitle", out field) && field is bool) appearance.ShowPanelTitle = (bool)field;
+            if (fields.TryGetValue("ShowTodayDate", out field) && field is bool) appearance.ShowTodayDate = (bool)field;
+            if (fields.TryGetValue("UrgencySummaryMode", out field) && field is int)
+                appearance.UrgencySummaryMode = (HeaderSummaryMode)(int)field;
             if (fields.TryGetValue("TextScale", out field)
                 && (field is int || field is long || field is decimal || field is double))
                 appearance.TextScale = Convert.ToDouble(field, CultureInfo.InvariantCulture);
@@ -376,6 +407,8 @@ namespace CornerTodo
             Dictionary<string, RecurringTaskRule> ruleLookup = new Dictionary<string, RecurringTaskRule>(StringComparer.Ordinal);
             foreach (RecurringTaskRule rule in state.RecurringRules) {
                 RecurringTasks.Validate(rule);
+                if (state.Version < 7 && (rule.Recurrence.Frequency == RecurrenceFrequency.SelectedDates || rule.Recurrence.IntervalDays != 1))
+                    throw new InvalidDataException("旧格式不能保存自定义重复日期或天数间隔。");
                 if (state.Version < 4 && (rule.ReminderEnabled || rule.PreparedOccurrences.Count > 0)) throw new InvalidDataException("旧格式不能保存提醒计划或提前生成的周期。");
                 if (!ruleIds.Add(rule.Id)) throw new InvalidDataException("重复规则标识重复。");
                 ruleLookup.Add(rule.Id, rule);
@@ -429,6 +462,7 @@ namespace CornerTodo
 
         private static bool Finite(double value) { return !Double.IsNaN(value) && !Double.IsInfinity(value); }
         private static string DateText(DateTime value) { return value.ToString("o", CultureInfo.InvariantCulture); }
+        private static string CalendarDateText(DateTime value) { return DateText(DateTime.SpecifyKind(value.Date, DateTimeKind.Unspecified)); }
         private static DateTime? OptionalDate(IDictionary<string, object> fields, string name)
         {
             object value;

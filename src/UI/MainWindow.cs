@@ -10,7 +10,7 @@ using System.Windows.Threading;
 namespace CornerTodo
 {
     /// <summary>Coordinates views, task commands and the Windows application integration.</summary>
-    internal sealed class MainWindow : Window, IApplicationWindow
+    internal sealed partial class MainWindow : Window, IApplicationWindow
     {
         private readonly TodoStore store;
         private readonly TodoSession session;
@@ -19,7 +19,9 @@ namespace CornerTodo
         private readonly bool preview;
         private readonly IStartupManager startupManager;
         private readonly IFileLinkService fileLinkService;
+        private Rect savedBaseline = Rect.Empty;
         private readonly TodoPanelView panel;
+        private readonly TaskRowFileDrop rowFileDrop;
         private readonly PanelController interaction;
         private readonly ApplicationInteraction applicationInteraction;
         private readonly DesktopAttachmentController desktopAttachment;
@@ -43,6 +45,7 @@ namespace CornerTodo
         public bool HostLost { get; set; }
         public event EventHandler HandleLost;
         internal TodoPanelView Panel { get { return panel; } }
+        internal TaskRowFileDrop RowFileDrop { get { return rowFileDrop; } }
         internal PanelController Interaction { get { return interaction; } }
         internal ReminderController Reminders { get { return reminders; } }
 
@@ -60,13 +63,14 @@ namespace CornerTodo
         internal MainWindow(TodoStore store, TodoSession session, bool windowed, bool preview,
             IStartupManager startupManager, IPanelHost panelHost, ApplicationInteraction applicationInteraction,
             Func<DateTime> panelClock = null, IReminderPresenter reminderPresenter = null, IReminderTimer reminderTimer = null,
-            IFileLinkService fileLinkService = null)
+            IFileLinkService fileLinkService = null, DataLocationHistory locationHistory = null)
         {
             this.store = store; this.windowed = windowed; this.preview = preview;
             if (session == null) throw new ArgumentNullException("session");
             if (startupManager == null) throw new ArgumentNullException("startupManager");
             if (applicationInteraction == null) throw new ArgumentNullException("applicationInteraction");
             this.session = session; this.startupManager = startupManager;
+            this.locationHistory = preview ? null : locationHistory;
             this.fileLinkService = fileLinkService ?? new WindowsFileLinkService();
             this.applicationInteraction = applicationInteraction;
             this.state = session.Snapshot();
@@ -95,8 +99,11 @@ namespace CornerTodo
                 StopRecurringRule = delegate(TodoItem item) { StopRecurringRule(item.RecurringRuleId); }
             });
             Content = panel.Surface;
+            rowFileDrop = new TaskRowFileDrop(this, panel,
+                delegate { return !disposed && !HostLost && !dialogOpen && !menuOpen && !applicationInteraction.IsBusy; },
+                AddDroppedFileLinks, ShowStatus);
             interaction = new PanelController(this, panel.Header, panel.Grip, panelHost ?? new DesktopPanelHost(this),
-                delegate { return menuOpen || dialogOpen || applicationInteraction.IsBusy; },
+                delegate { return menuOpen || dialogOpen || applicationInteraction.IsBusy || rowFileDrop.IsActive; },
                 delegate { return HostLost; }, ScheduleSave, ResumeAttention, panelClock ?? delegate { return DateTime.UtcNow; });
             interaction.EdgeHiddenChanged += EdgeHiddenChanged;
             saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(650) };
@@ -107,7 +114,7 @@ namespace CornerTodo
                     if (InteractionBlocked) {
                         deferredRender = true;
                         DateTime now = DateTime.Now;
-                        panel.UpdateHeader(this.state, now, preview);
+                        panel.UpdateHeader(this.state, now, preview, appearancePreview);
                         panel.UpdateTimes(now);
                         RefreshTaskWindows(now);
                     }
@@ -138,12 +145,17 @@ namespace CornerTodo
         {
             Diagnostics.Log("Loaded main window");
             interaction.Initialize(state.Settings);
+            savedBaseline = interaction.BaselineBounds;
             panel.UpdateCollapsed(state, DateTime.Now);
             UpdateExpansion(true, true); refreshTimer.Start(); desktopAttachment.Start();
-            if (!String.IsNullOrEmpty(store.LoadWarning)) {
+            if (store.RecoveryRequired) {
+                ShowStatus("待办数据暂时无法读取，已暂停保存。请从“⋯ → 导入旧数据”恢复。");
+            }
+            else if (!String.IsNullOrEmpty(store.LoadWarning)) {
                 ShowStatus("已恢复数据，请查看提示。");
                 ShowModal(store.LoadWarning, "待办数据恢复", MessageBoxButton.OK, MessageBoxImage.Warning, MessageBoxResult.OK);
             }
+            OfferExistingData();
             QueueRecurrenceCheck();
             if (!preview) reminders.Start();
         }
@@ -168,6 +180,7 @@ namespace CornerTodo
         {
             if (disposed) return;
             disposed = true;
+            rowFileDrop.Clear();
             if (deadlineCalendar != null) deadlineCalendar.Close();
             if (quadrantWindow != null) quadrantWindow.Close();
             reminders.Dispose();
@@ -193,6 +206,7 @@ namespace CornerTodo
 
         private void Render()
         {
+            rowFileDrop.Clear();
             DateTime now = DateTime.Now;
             dateStamp = now.ToString("yyyyMMddHHmmss"); deferredRender = false;
             panel.Render(state, now, preview, appearancePreview);
@@ -209,7 +223,7 @@ namespace CornerTodo
             if (!InteractionBlocked) Render();
             else {
                 DateTime now = DateTime.Now;
-                panel.UpdateHeader(state, now, preview);
+                panel.UpdateHeader(state, now, preview, appearancePreview);
                 panel.UpdateTimes(now);
                 RefreshTaskWindows(now);
             }
@@ -262,27 +276,24 @@ namespace CornerTodo
         private ContextMenu BuildMenu()
         {
             var menu = new ContextMenu();
-            var loginStartup = new MenuItem { Header = "开机自启（登录后）", IsCheckable = true, Tag = "login-startup" };
-            var repairStartup = new MenuItem { Header = "更新自启位置为当前程序", Tag = "repair-startup", Visibility = Visibility.Collapsed };
-            loginStartup.Click += delegate {
-                bool requested = loginStartup.IsChecked;
-                if (!TrySetStartup(requested)) loginStartup.IsChecked = !requested;
-                RefreshStartupMenu(loginStartup, repairStartup);
-            };
-            repairStartup.Click += delegate { TrySetStartup(true); RefreshStartupMenu(loginStartup, repairStartup); };
+            var loginStartup = new StartupMenu(startupManager, preview, delegate(bool enabled) { TrySetStartup(enabled); });
             menu.Opened += delegate {
                 foreach (var menuItem in menu.Items.OfType<MenuItem>()) {
                     if (Object.Equals(menuItem.Tag, "auto-expand")) menuItem.IsChecked = state.Settings.EffectiveAutoExpand;
                     if (Object.Equals(menuItem.Tag, "edge-auto-hide")) menuItem.IsChecked = state.Settings.EdgeAutoHide;
                     if (Object.Equals(menuItem.Tag, "completed-toggle")) menuItem.Header = state.Settings.CompletedCollapsed ? "展开已完成" : "收起已完成";
                 }
-                RefreshStartupMenu(loginStartup, repairStartup);
+                loginStartup.Refresh(false);
             };
             var create = new MenuItem { Header = "添加待办" }; create.Click += delegate { Edit(null); }; menu.Items.Add(create);
             var calendar = new MenuItem { Header = "截止日历…", Tag = "deadline-calendar" };
             calendar.Click += delegate { OpenDeadlineCalendar(); }; menu.Items.Add(calendar);
             var quadrants = new MenuItem { Header = "四象限…", Tag = "quadrant-view" };
             quadrants.Click += delegate { OpenQuadrants(); }; menu.Items.Add(quadrants);
+            var export = new MenuItem { Header = "导出待办记录…", Tag = "export-records" };
+            export.Click += delegate { OpenRecordExport(); }; menu.Items.Add(export);
+            var import = new MenuItem { Header = "导入旧数据…", Tag = "import-existing-data", IsEnabled = !preview };
+            import.Click += delegate { OpenDataImport(false); }; menu.Items.Add(import);
             var recurring = new MenuItem { Header = "管理重复任务…", Tag = "recurring-management" };
             recurring.Click += delegate { ManageRecurringTasks(); }; menu.Items.Add(recurring);
             var catchUp = new MenuItem { Header = "处理遗漏周期…", Tag = "recurring-catch-up" };
@@ -295,9 +306,8 @@ namespace CornerTodo
             var appearance = new MenuItem { Header = "外观设置…" }; appearance.Click += delegate { EditAppearance(); }; menu.Items.Add(appearance);
             var readable = new MenuItem { Header = "恢复清晰浅色" };
             readable.Click += delegate {
-                AppearanceSettings light = AppearanceSettings.CreateLight();
-                light.TextScale = AppearanceSettings.Normalize(state.Settings.Appearance).TextScale;
-                TrySaveAppearance(light);
+                AppearanceSettings current = AppearanceSettings.Normalize(state.Settings.Appearance);
+                TrySaveAppearance(current.WithColorsFrom(AppearanceSettings.CreateLight()));
             }; menu.Items.Add(readable);
             menu.Items.Add(new Separator());
             var display = new MenuItem { Header = "显示方式", Tag = "display-mode" };
@@ -329,39 +339,13 @@ namespace CornerTodo
                 if (!TrySetEdgeAutoHide(edgeAutoHide.IsChecked)) edgeAutoHide.IsChecked = state.Settings.EdgeAutoHide;
             };
             menu.Items.Add(edgeAutoHide);
-            menu.Items.Add(loginStartup); menu.Items.Add(repairStartup);
+            menu.Items.Add(loginStartup);
             var reset = new MenuItem { Header = "恢复右上角位置" }; reset.Click += delegate { ResetPosition(); }; menu.Items.Add(reset);
             var help = new MenuItem { Header = "使用说明" }; help.Click += delegate {
-                ShowModal("点击圆圈切换完成状态；双击事项或右键编辑。\n有备注的事项显示备注图标，点击即可查看或修改。\n具体时刻可分别点选小时和分钟，也支持键盘输入，使用24小时制。\n细线表示已用时间，鼠标悬停可看百分比；满格表示到期，不代表完成。\n优先级可选高、中、低；列表顶部可切换截止时间优先或优先级优先。\n显示方式默认仅在桌面，可从菜单自行开启悬浮在其他窗口上方。\n桌面与悬浮分别保存‘随截止时间扩大’设置，悬浮默认以常态尺寸显示。\n拖动标题调整位置；关闭当前模式的自动扩大后，可调整常态大小。\n贴边自动收起默认关闭：开启后拖至主屏右侧，鼠标离开后收起。\n点击胶囊展开；编辑或菜单打开时不收起；拖离边缘可取消贴边。\n胶囊沿用当前显示方式；收起期间到期不会自动弹出。\n可通过‘恢复右上角位置’或再次双击程序找回，保持已选显示方式。\n紧急事项：距截止不超过6小时；开启自动扩大时，逾期事项展开保持最大面板。\n自动扩展以右上角为锚点，最大占桌面宽度的一半、高度约72%。\n仅日期的事项到当天结束后才逾期。\n开机自启默认关闭，可在菜单自行开启，仅当前账号登录后启动。\n退出仅关闭本次运行；移动程序后请更新自启位置。\n\n数据自动保存在：\n" + store.DataFilePath, "桌面待办", MessageBoxButton.OK, MessageBoxImage.Information, MessageBoxResult.OK);
+                ShowModal("点击圆圈切换完成状态；双击事项或右键编辑。\n有备注的事项显示备注图标，点击即可查看或修改。\n具体时刻可分别点选小时和分钟，也支持键盘输入，使用24小时制。\n细线表示已用时间，鼠标悬停可看百分比；满格表示到期，不代表完成。\n优先级可选高、中、低；列表顶部可切换截止时间优先或优先级优先。\n显示方式默认仅在桌面，可从菜单自行开启悬浮在其他窗口上方。\n桌面与悬浮分别保存‘随截止时间扩大’设置，悬浮默认以常态尺寸显示。\n拖动面板顶部空白处调整位置；关闭当前模式的自动扩大后，可调整常态大小。\n贴边自动收起默认关闭：开启后拖至主屏右侧，鼠标离开后收起。\n点击胶囊展开；编辑或菜单打开时不收起；拖离边缘可取消贴边。\n胶囊沿用当前显示方式；收起期间到期不会自动弹出。\n可通过‘恢复右上角位置’或再次双击程序找回，保持已选显示方式。\n紧急事项：距截止不超过6小时；开启自动扩大时，逾期事项展开保持最大面板。\n自动扩展以右上角为锚点，最大占桌面宽度的一半、高度约72%。\n仅日期的事项到当天结束后才逾期。\n开机自启默认关闭，可在菜单自行开启，仅当前账号登录后启动。\n退出仅关闭本次运行；移动程序后请更新自启位置。\n\n数据自动保存在：\n" + store.DataFilePath, "桌面待办", MessageBoxButton.OK, MessageBoxImage.Information, MessageBoxResult.OK);
             }; menu.Items.Add(help);
             menu.Items.Add(new Separator()); var quit = new MenuItem { Header = "退出待办" }; quit.Click += delegate { applicationInteraction.RequestExit(); }; menu.Items.Add(quit);
             TrackMenu(menu); return menu;
-        }
-
-        private void RefreshStartupMenu(MenuItem enabled, MenuItem repair)
-        {
-            repair.Visibility = Visibility.Collapsed;
-            if (preview) {
-                enabled.IsChecked = false; enabled.IsEnabled = false;
-                enabled.ToolTip = "示例模式不会更改 Windows 自启动设置。";
-                return;
-            }
-            try {
-                StartupRegistration registration = startupManager.Inspect();
-                enabled.IsChecked = registration.Exists && registration.IsManaged;
-                enabled.IsEnabled = !registration.Exists || registration.IsManaged;
-                if (registration.Exists && !registration.IsManaged)
-                    enabled.ToolTip = "自启动文件被其他内容占用，未作修改。";
-                else if (registration.Exists && !registration.MatchesCurrent) {
-                    enabled.ToolTip = "已登记另一位置。可关闭此项，或更新为当前程序；不会自动迁移。";
-                    repair.Visibility = Visibility.Visible;
-                }
-                else enabled.ToolTip = "仅当前账号登录后启动；勾选表示快捷方式已登记。Windows 中禁用后需自行重新启用。";
-            }
-            catch (Exception ex) {
-                enabled.IsEnabled = false;
-                enabled.ToolTip = "无法检查开机自启：" + ex.Message;
-            }
         }
 
         internal bool TrySetStartup(bool enabled)
@@ -379,6 +363,21 @@ namespace CornerTodo
         }
 
         private void Edit(TodoItem item) { EditTask(item, false); }
+
+        private void OpenRecordExport()
+        {
+            if (disposed || HostLost || applicationInteraction.IsBusy) return;
+            try {
+                using (applicationInteraction.EnterModal()) {
+                    interaction.StopAnimation();
+                    RevealFromEdge();
+                    var window = new RecordExportWindow(session.Snapshot(), DateTime.Now);
+                    FitPanelDialog(window);
+                    ShowChildDialog(window);
+                }
+            }
+            finally { ResumeAttention(); }
+        }
 
         private void OpenDeadlineCalendar()
         {
@@ -496,7 +495,18 @@ namespace CornerTodo
             child.Top = Math.Max(area.Top + 12, Math.Min(top, area.Bottom - child.Height - 12));
         }
 
-        internal bool TrySaveFileLinks(string taskId, System.Collections.Generic.IEnumerable<string> links)
+        private bool AddDroppedFileLinks(string taskId, System.Collections.Generic.List<string> paths)
+        {
+            TodoItem item = session.Snapshot().Items.FirstOrDefault(candidate => candidate.Id == taskId);
+            if (item == null) { ShowStatus("该待办已删除，无法关联。"); return false; }
+            var existing = FileLinkRules.Normalize(item.FileLinks);
+            var merged = FileLinkRules.Normalize(existing.Concat(paths));
+            int added = merged.Count - existing.Count;
+            if (added == 0) { ShowStatus("所选文件或文件夹已关联到这条待办。"); return true; }
+            return TrySaveFileLinks(taskId, merged, "已关联 " + added + " 项。");
+        }
+
+        internal bool TrySaveFileLinks(string taskId, System.Collections.Generic.IEnumerable<string> links, string successMessage = null)
         {
             if (disposed || HostLost) return false;
             // Only persistence failure may reject a saved association. A later
@@ -504,7 +514,10 @@ namespace CornerTodo
             try { session.SetFileLinks(taskId, links); }
             catch (Exception error) { ShowStatus("文件关联未保存。" + error.Message); return false; }
             state = session.Snapshot();
-            try { Render(); }
+            try {
+                Render();
+                if (successMessage != null) ShowStatus(successMessage);
+            }
             catch (Exception error) {
                 Diagnostics.Log("File associations saved; task views failed to refresh: " + error);
                 ShowStatus("文件关联已保存，界面暂未刷新。请关闭文件列表后重试。");
@@ -515,6 +528,7 @@ namespace CornerTodo
         private void EditTask(TodoItem item, bool focusNotes, Window parent = null)
         {
             if (disposed || applicationInteraction.IsBusy) return;
+            if (store.RecoveryRequired) { OpenDataImport(false); return; }
             applicationInteraction.EditorOpen = true; interaction.StopAnimation();
             RevealFromEdge();
             try
@@ -541,7 +555,7 @@ namespace CornerTodo
                 else editor.WindowStartupLocation = WindowStartupLocation.CenterOwner;
                 if (ShowChildDialog(editor, parent) == true)
                 {
-                    if (savedRecurrence) ShowStatus(futureOnly ? "重复规则已保存，将按开始日期生成；可在“管理重复任务”查看。" : "重复规则已保存，已有事项与完成历史保留。");
+                    if (savedRecurrence) ShowStatus(futureOnly ? "重复规则已保存，可在“管理重复任务”查看生成日期。" : "重复规则已保存，已有事项与完成历史保留。");
                     else panel.StatusText.Visibility = Visibility.Collapsed;
                     Render();
                 }
@@ -549,7 +563,7 @@ namespace CornerTodo
             finally { applicationInteraction.EditorOpen = false; ResumeAttention(); }
         }
 
-        private void FitRecurringWindow(Window child)
+        private void FitPanelDialog(Window child)
         {
             Rect area = DesktopHost.WorkArea(this);
             FitWindowToWorkArea(child, area);
@@ -585,7 +599,7 @@ namespace CornerTodo
                 var manager = new RecurringTasksWindow(session.Snapshot,
                     delegate(string id) { EditRecurringRule(id, true); }, SetRecurringPaused, StopRecurringRule,
                     delegate { ResolveMissedRecurrences(true); }, null, session.GetRecurrenceSummary);
-                FitRecurringWindow(manager); ShowChildDialog(manager);
+                FitPanelDialog(manager); ShowChildDialog(manager);
                 state = session.Snapshot(); Render();
             }
             finally { applicationInteraction.EditorOpen = false; ResumeAttention(); }
@@ -609,7 +623,7 @@ namespace CornerTodo
                     FileLinks = FileLinkRules.Copy(rule.FileLinks),
                     HasDeadline = rule.HasDeadline, HasTime = rule.HasTime,
                     ReminderEnabled = rule.ReminderEnabled, ReminderMinutesBefore = rule.ReminderMinutesBefore,
-                    DueDate = rule.HasDeadline ? rule.Recurrence.StartDate.AddDays(rule.DeadlineOffsetDays).AddTicks(rule.DeadlineTimeTicks) : DateTime.MinValue };
+                    DueDate = RecurringTasks.OccurrenceDeadline(rule, rule.Recurrence.StartDate) };
                 TaskEditor editor = null; string saveError = null;
                 editor = new TaskEditor(template, false, delegate(TaskDraft draft) {
                     editor.RecoverRecurrenceHistory = null;
@@ -626,9 +640,9 @@ namespace CornerTodo
                         };
                     }
                     return saved;
-                }, RecurringTasks.Copy(rule.Recurrence), true, state.Settings.QuadrantUrgentHours, fileLinkService);
+                }, RecurringTasks.Copy(rule.Recurrence), true, state.Settings.QuadrantUrgentHours, fileLinkService, rule);
                 editor.SaveErrorProvider = delegate { return saveError; };
-                FitRecurringWindow(editor);
+                FitPanelDialog(editor);
                 if (ShowChildDialog(editor) == true) { state = session.Snapshot(); Render(); ShowStatus("后续规则已更新，已生成事项与完成历史保持原样。"); }
             }
             finally { applicationInteraction.EditorOpen = previousEditor; if (!nested) ResumeAttention(); }
@@ -703,7 +717,7 @@ namespace CornerTodo
                 var dialog = new RecurrenceCatchUpWindow(summary.MissedCount, summary.DueTodayCount, delegate(bool include) {
                     return Execute(delegate { generated = session.ResolveMissedRecurrences(include); }, "遗漏周期未保存，仍可重试。", false);
                 });
-                FitRecurringWindow(dialog);
+                FitPanelDialog(dialog);
                 if (ShowChildDialog(dialog) == true) {
                     state = session.Snapshot(); Render();
                     long remaining = session.GetRecurrenceSummary().MissedCount;
@@ -773,6 +787,7 @@ namespace CornerTodo
             try { operation(); }
             catch (Exception ex) { ShowStatus(failureMessage + ex.Message); return false; }
             state = session.Snapshot();
+            RememberFirstTaskIfNeeded();
             if (render) { panel.StatusText.Visibility = Visibility.Collapsed; Render(); }
             else if (reminders != null) reminders.Refresh();
             return true;
@@ -781,9 +796,11 @@ namespace CornerTodo
         private void ScheduleSave() { if (disposed || !interaction.IsReady) return; saveTimer.Stop(); saveTimer.Start(); }
         public void SaveGeometry()
         {
-            if (disposed || !interaction.IsReady || HostLost) return;
+            if (disposed || !interaction.IsReady || HostLost || store.RecoveryRequired) return;
             Rect bounds = interaction.BaselineBounds;
-            Execute(delegate { session.SaveGeometry(bounds.Left, bounds.Top, bounds.Width, bounds.Height); }, "位置尚未保存。", false);
+            if (bounds == savedBaseline) return;
+            if (Execute(delegate { session.SaveGeometry(bounds.Left, bounds.Top, bounds.Width, bounds.Height); }, "位置尚未保存。", false))
+                savedBaseline = bounds;
         }
         public TodoState CurrentState { get { return session.Snapshot(); } }
         private void TogglePanel()

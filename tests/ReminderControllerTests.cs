@@ -17,6 +17,8 @@ internal static class ReminderControllerTests
     {
         Application app = null;
         try {
+            // Match the application's WPF renderer, including in the clean packaging copy.
+            System.Windows.Media.RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
             app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             MergeAndDismiss(); BlockingAndReconcile(); SaveAndPresentationFailures(); ClaimFailureDoesNotBlockRetry(); ActionsAndStalePlans(); Disposal(); MainWindowWiring();
             string output = args.Length > 0 ? Path.GetFullPath(args[0]) : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "reminder-qa");

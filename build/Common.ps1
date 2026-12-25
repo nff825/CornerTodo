@@ -181,8 +181,11 @@ function Invoke-CornerTodoTestSuite {
     $suite = @($definition.TestSuites | Where-Object { $_.Name -eq $Name })
     if ($suite.Count -ne 1) { throw ('Unknown test suite: ' + $Name) }
     $suite = $suite[0]
-    $testsDirectory = Join-Path $definition.ProjectDirectory 'tests'
-    $buildDirectory = Join-Path $testsDirectory ('CornerTodo-' + $Name + 'TestBuild-' + [Guid]::NewGuid().ToString('N'))
+    # A clean release build already has several directory levels. A short,
+    # isolated output path keeps native WPF components within their path limits.
+    $testsDirectory = Join-Path $definition.ProjectDirectory 'output'
+    $buildDirectory = Join-Path $testsDirectory ('t-' + [Guid]::NewGuid().ToString('N').Substring(0,24))
+    if (Test-Path -LiteralPath $buildDirectory) { throw 'Test output directory already exists.' }
     [void][IO.Directory]::CreateDirectory($buildDirectory)
     $testExecutable = Join-Path $buildDirectory ($Name + 'Tests.exe')
     try {
@@ -195,7 +198,7 @@ function Invoke-CornerTodoTestSuite {
     finally {
         $resolved = [IO.Path]::GetFullPath($buildDirectory)
         $prefix = [IO.Path]::GetFullPath($testsDirectory).TrimEnd('\') + '\'
-        if ($resolved.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($resolved) -match '^CornerTodo-[A-Za-z]+TestBuild-[a-f0-9]{32}$') { Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction SilentlyContinue }
+        if ($resolved.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($resolved) -match '^t-[a-f0-9]{24}$') { Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction SilentlyContinue }
     }
 }
 

@@ -185,7 +185,7 @@ internal static class ImportanceEditorTests
         completed.DueDate = DateTime.Today.AddDays(-2).AddHours(17);
         completed.IsCompleted = true; completed.CompletedAt = DateTime.Today.AddDays(-10);
         WithEditor(completed, null, null, false, 24, delegate(TaskEditor editor, Host host) {
-            Assert(Preview(host) == "重要且紧急", "Completed-task preview classified historical completion instead of current edited values.");
+            Assert(Preview(host) == "重要不紧急", "Completed-task preview must use the completion timestamp like the quadrant view.");
         });
         TodoItem precise = Fixture(); precise.HasDeadline = true; precise.HasTime = true;
         precise.DueDate = DateTime.UtcNow.AddDays(7).AddTicks(1234); DateTime before = precise.DueDate;
@@ -202,7 +202,7 @@ internal static class ImportanceEditorTests
         WithEditor(item, delegate { return false; }, null, true, 24, delegate(TaskEditor editor, Host host) {
             editor.Width = 320; editor.MaxHeight = 300; editor.Height = 300; host.Layout();
             host.Find<CheckBox>("重复任务").IsChecked = true;
-            host.Find<ComboBox>("重复方式").SelectedIndex = 1;
+            host.Find<RadioButton>("重复方式：按周").IsChecked = true;
             host.Find<CheckBox>("设置截止日期").IsChecked = true;
             host.Find<CheckBox>("设置具体时刻").IsChecked = true;
             host.Find<CheckBox>("提醒我").IsChecked = true;

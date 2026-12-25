@@ -26,9 +26,15 @@ namespace CornerTodo
             if (store == null) throw new ArgumentNullException("store");
             if (now == null) throw new ArgumentNullException("now");
             this.store = store; this.preview = preview; this.now = now;
-            current = TodoStateCopy.Copy(initialState);
-            if (current.Version < 1 || current.Version > TodoState.CurrentVersion)
-                throw new NotSupportedException("无法读取此版本的待办数据：" + current.Version + "。请使用支持该数据版本的程序。");
+            AdoptSavedState(initialState);
+        }
+
+        // Constructor and explicit imports receive state already committed to this store.
+        internal void AdoptSavedState(TodoState state)
+        {
+            if (state.Version < 1 || state.Version > TodoState.CurrentVersion)
+                throw new NotSupportedException("无法读取此版本的待办数据：" + state.Version + "。请使用支持该数据版本的程序。");
+            current = TodoStateCopy.Copy(state);
             current.Version = TodoState.CurrentVersion;
         }
 
@@ -78,20 +84,24 @@ namespace CornerTodo
             item.Text = input.Text; item.Notes = input.Notes; item.Priority = input.Priority; item.IsImportant = input.IsImportant;
             item.FileLinks = FileLinkRules.Copy(input.FileLinks);
             item.DueDate = input.DueDate; item.HasDeadline = input.HasDeadline; item.HasTime = input.HasTime;
-            if (!item.HasDeadline) item.DeadlineSetAt = null;
-            else if (!previouslyScheduled || TodoRules.Deadline(item) != previousDeadline) item.DeadlineSetAt = now();
-            ApplyReminder(item, input.ReminderEnabled, input.ReminderMinutesBefore, savedAt, current.Items[index]);
             if (input.Recurrence != null) {
                 if (next.RecurringRules.Count >= RecurringTasks.MaximumRuleCount) throw new InvalidOperationException("重复规则数量已达上限。");
                 RecurringTaskRule rule = RuleFromDraft(Guid.NewGuid().ToString("N"), input, savedAt);
                 DateTime? first = RecurringTasks.NextOnOrAfter(rule, rule.Recurrence.StartDate);
                 if (!first.HasValue) throw new ArgumentException("重复计划超出可用日期范围。");
                 item.RecurringRuleId = rule.Id; item.OccurrenceDate = first.Value;
+                // A weekday/month selection can move the first occurrence past the
+                // start date. Keep historical and unshifted timestamps intact.
+                if (!item.IsCompleted && item.HasDeadline && first.Value != rule.Recurrence.StartDate)
+                    item.DueDate = RecurringTasks.OccurrenceDeadline(rule, first.Value);
                 item.RepeatLabel = RecurringTasks.Label(rule.Recurrence);
                 // The existing task consumes only this occurrence, not uncreated history.
                 rule.ProcessedThrough = first.Value;
                 next.RecurringRules.Add(rule);
             }
+            if (!item.HasDeadline) item.DeadlineSetAt = null;
+            else if (!previouslyScheduled || TodoRules.Deadline(item) != previousDeadline) item.DeadlineSetAt = savedAt;
+            ApplyReminder(item, input.ReminderEnabled, input.ReminderMinutesBefore, savedAt, current.Items[index]);
             Commit(next);
         }
 
@@ -198,6 +208,8 @@ namespace CornerTodo
         private static bool SameRecurrenceSchedule(RecurrenceOptions first, RecurrenceOptions second)
         {
             if (first.Frequency != second.Frequency || first.StartDate != second.StartDate) return false;
+            if (first.Frequency == RecurrenceFrequency.Daily) return first.IntervalDays == second.IntervalDays;
+            if (first.Frequency == RecurrenceFrequency.SelectedDates) return first.SelectedDates.SequenceEqual(second.SelectedDates);
             if (first.Frequency == RecurrenceFrequency.Weekly) return first.WeekDays == second.WeekDays;
             if (first.Frequency == RecurrenceFrequency.Monthly)
                 return first.UseLastDay == second.UseLastDay && (first.UseLastDay || first.DayOfMonth == second.DayOfMonth);
@@ -250,7 +262,14 @@ namespace CornerTodo
         private static RecurringTaskRule RuleFromDraft(string id, TaskDraft input, DateTime stamp)
         {
             RecurrenceOptions options = RecurringTasks.Copy(input.Recurrence);
+            if (options.Frequency == RecurrenceFrequency.SelectedDates && options.SelectedDates != null && options.SelectedDates.Count > 0) {
+                options.SelectedDates = options.SelectedDates.Distinct().OrderBy(date => date).ToList();
+                options.StartDate = options.SelectedDates[0];
+            }
             RecurringTasks.Validate(options);
+            options.StartDate = RecurringTasks.LocalDate(options.StartDate);
+            if (options.Frequency == RecurrenceFrequency.SelectedDates)
+                options.SelectedDates = options.SelectedDates.ConvertAll(RecurringTasks.LocalDate);
             DateTime localDue = input.DueDate.Kind == DateTimeKind.Utc ? input.DueDate.ToLocalTime() : input.DueDate;
             int offset = input.HasDeadline ? (int)(localDue.Date - options.StartDate.Date).TotalDays : 0;
             if (offset < 0) throw new ArgumentException("重复事项的截止日期不能早于开始日期。");
@@ -290,7 +309,7 @@ namespace CornerTodo
                 FileLinks = FileLinkRules.Copy(rule.FileLinks),
                 IsImportant = rule.IsImportant,
                 HasDeadline = rule.HasDeadline, HasTime = rule.HasTime,
-                DueDate = rule.HasDeadline ? date.AddDays(rule.DeadlineOffsetDays).AddTicks(rule.DeadlineTimeTicks) : DateTime.MinValue,
+                DueDate = RecurringTasks.OccurrenceDeadline(rule, date),
                 CreatedAt = stamp, DeadlineSetAt = rule.HasDeadline ? (DateTime?)stamp : null,
                 RecurringRuleId = rule.Id, OccurrenceDate = date, RepeatLabel = RecurringTasks.Label(rule.Recurrence) };
             ApplyReminder(itemToAdd, rule.ReminderEnabled, rule.ReminderMinutesBefore, rule.ReminderSetAt ?? stamp, null);
@@ -370,7 +389,7 @@ namespace CornerTodo
                     // also suppress today's due reminder. Keep its tombstone until that history is resolved.
                     if (date >= today && (!rule.ProcessedThrough.HasValue || date > rule.ProcessedThrough.Value) && !rule.PreparedOccurrences.Contains(date)) {
                         var probe = new TodoItem { ReminderEnabled = true, ReminderMinutesBefore = rule.ReminderMinutesBefore,
-                            HasDeadline = true, HasTime = true, DueDate = date.AddDays(rule.DeadlineOffsetDays).AddTicks(rule.DeadlineTimeTicks) };
+                            HasDeadline = true, HasTime = true, DueDate = RecurringTasks.OccurrenceDeadline(rule, date) };
                         DateTime? fire = ReminderRules.GetReminderTime(probe);
                         if (fire.HasValue && ReminderRules.ToUtc(fire.Value) >= lowerUtc && ReminderRules.ToUtc(fire.Value) <= utc &&
                             rule.ReminderSetAt.HasValue && ReminderRules.ToUtc(fire.Value) >= ReminderRules.ToUtc(rule.ReminderSetAt.Value)) {
@@ -500,6 +519,8 @@ namespace CornerTodo
         {
             if (!Finite(left) || !Finite(top) || !Finite(width) || !Finite(height) || width <= 0 || height <= 0)
                 throw new ArgumentException("窗口位置和尺寸必须为有效数值，宽高必须大于零。");
+            var settings = current.Settings;
+            if (settings.Left == left && settings.Top == top && settings.Width == width && settings.Height == height) return;
             Change(delegate(TodoState next) {
                 next.Settings.Left = left; next.Settings.Top = top;
                 next.Settings.Width = width; next.Settings.Height = height;

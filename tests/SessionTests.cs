@@ -388,6 +388,9 @@ internal static class SessionTests
         session.SaveGeometry(111.25, 55.75, 490, 610);
         expected.Settings.Left = 111.25; expected.Settings.Top = 55.75; expected.Settings.Width = 490; expected.Settings.Height = 610;
         Equal(expected, session.Snapshot(), "Geometry changed tasks, timing or unrelated settings");
+        int saves = writer.Arguments.Count;
+        session.SaveGeometry(111.25, 55.75, 490, 610);
+        Assert(writer.Arguments.Count == saves, "Unchanged window position rotated the backup.");
     }
 
     private static void TextScalePreference()
