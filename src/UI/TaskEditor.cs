@@ -324,6 +324,17 @@ namespace CornerTodo
             fileLinksEditor = new FileLinksEditor(item == null ? null : item.FileLinks,
                 fileLinkService ?? new WindowsFileLinkService(), delegate { return this; });
             fields.Children.Add(fileLinksEditor);
+            AllowDrop = true;
+            PreviewDragEnter += PreviewFileDrag;
+            PreviewDragOver += PreviewFileDrag;
+            PreviewDragLeave += delegate { fileLinksEditor.FinishDrag(); };
+            PreviewDrop += delegate(object sender, DragEventArgs args) {
+                if (!FileLinkDrop.HasPaths(args.Data)) return;
+                DragDropEffects effect = FileLinkDrop.Effect(args.Data, args.AllowedEffects);
+                args.Handled = true;
+                args.Effects = effect != DragDropEffects.None && fileLinksEditor.DropFiles(args.Data) ? effect : DragDropEffects.None;
+                fileLinksEditor.FinishDrag();
+            };
             fileLinksEditor.Expanded += delegate { UpdateEditorHeight(); };
             fileLinksEditor.Collapsed += delegate { UpdateEditorHeight(); };
             fileLinksEditor.LinksChanged += delegate { UpdateEditorHeight(); };
@@ -652,6 +663,15 @@ namespace CornerTodo
                 } else if (due < start.Value) SetDisplayedDeadline(start);
             }
             deadlineAnchor = start;
+        }
+
+        private void PreviewFileDrag(object sender, DragEventArgs args)
+        {
+            if (!FileLinkDrop.HasPaths(args.Data)) return;
+            args.Effects = FileLinkDrop.Effect(args.Data, args.AllowedEffects);
+            args.Handled = true;
+            if (args.Effects != DragDropEffects.None) fileLinksEditor.ShowDropTarget();
+            else fileLinksEditor.FinishDrag();
         }
 
         private void UpdateSelectedStart()

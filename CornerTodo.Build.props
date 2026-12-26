@@ -46,6 +46,7 @@
     <Compile Include="src/UI/FileLinkEntry.cs" />
     <Compile Include="src/UI/FileLinksWindow.cs" />
     <Compile Include="src/Windows/FileLinkService.cs" />
+    <Compile Include="src/Windows/FileLinkDrop.cs" />
     <Compile Include="src/UI/DeadlineCalendarData.cs" />
     <Compile Include="src/UI/DeadlineCalendarWindow.cs" />
     <Compile Include="src/Tasks/ChineseHolidayCalendar.cs" />
@@ -55,6 +56,7 @@
     <Compile Include="src/UI/RecurringTasksWindow.cs" />
     <Compile Include="src/UI/ReminderWindow.cs" />
     <Compile Include="src/UI/TaskListView.cs" />
+    <Compile Include="src/UI/TaskRowFileDrop.cs" />
     <Compile Include="src/UI/Theme.cs" />
     <Compile Include="src/Tasks/TodoSession.cs"><TestGroups>Session</TestGroups></Compile>
     <Compile Include="src/Tasks/TodoStateCopy.cs"><TestGroups>Session</TestGroups></Compile>
@@ -160,6 +162,7 @@
     <CornerTodoPublicFile Include="docs/releases/v1.12.0.md" />
     <CornerTodoPublicFile Include="docs/releases/v1.13.0.md" />
     <CornerTodoPublicFile Include="docs/releases/v1.14.0.md" />
+    <CornerTodoPublicFile Include="docs/releases/v1.15.0.md" />
     <CornerTodoPublicFile Include="docs/STARTUP.md" />
     <CornerTodoPublicFile Include="docs/images/normal.png" />
     <CornerTodoPublicFile Include="docs/images/urgent.png" />
@@ -196,6 +199,10 @@
     <CornerTodoPublicFile Include="docs/images/panel-title-visible.png" />
     <CornerTodoPublicFile Include="docs/images/panel-title-hidden.png" />
     <CornerTodoPublicFile Include="docs/images/editor-panel-title.png" />
+    <CornerTodoPublicFile Include="docs/images/editor-file-drop.png" />
+    <CornerTodoPublicFile Include="docs/images/file-drop-task-row.png" />
+    <CornerTodoPublicFile Include="docs/images/compact-header.png" />
+    <CornerTodoPublicFile Include="docs/images/header-options.png" />
     <!-- Keep linked task rules and Mac development UI in the same public source snapshot. -->
     <CornerTodoPublicFile Include="macOS/VERSION" />
     <CornerTodoPublicFile Include="macOS/README.md" />

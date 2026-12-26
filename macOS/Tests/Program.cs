@@ -313,6 +313,8 @@ namespace CornerTodo.MacTests
                 Frequency = RecurrenceFrequency.SelectedDates, StartDate = first, SelectedDates = dates } });
             var settings = AppearanceSettings.CreateDark();
             settings.ShowPanelTitle = false;
+            settings.ShowTodayDate = false;
+            settings.UrgencySummaryMode = HeaderSummaryMode.WhenUrgent;
             session.SetAppearance(settings);
 
             var reloaded = store.Load();
@@ -321,6 +323,8 @@ namespace CornerTodo.MacTests
             var saved = store.Load();
             Assert(saved.Items.Count == 0 && !saved.Settings.Appearance.ShowPanelTitle,
                 "Saving geometry created an occurrence or discarded the hidden Windows title.");
+            Assert(!saved.Settings.Appearance.ShowTodayDate && saved.Settings.Appearance.UrgencySummaryMode == HeaderSummaryMode.WhenUrgent,
+                "Saving geometry discarded the Windows date or summary preference.");
             Assert(saved.RecurringRules.Single(r => r.Recurrence.Frequency == RecurrenceFrequency.Daily).Recurrence.IntervalDays == 3,
                 "Mac serialization reset the Windows repeat interval.");
             Assert(saved.RecurringRules.Single(r => r.Recurrence.Frequency == RecurrenceFrequency.SelectedDates)

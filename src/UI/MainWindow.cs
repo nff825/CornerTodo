@@ -20,6 +20,7 @@ namespace CornerTodo
         private readonly IStartupManager startupManager;
         private readonly IFileLinkService fileLinkService;
         private readonly TodoPanelView panel;
+        private readonly TaskRowFileDrop rowFileDrop;
         private readonly PanelController interaction;
         private readonly ApplicationInteraction applicationInteraction;
         private readonly DesktopAttachmentController desktopAttachment;
@@ -43,6 +44,7 @@ namespace CornerTodo
         public bool HostLost { get; set; }
         public event EventHandler HandleLost;
         internal TodoPanelView Panel { get { return panel; } }
+        internal TaskRowFileDrop RowFileDrop { get { return rowFileDrop; } }
         internal PanelController Interaction { get { return interaction; } }
         internal ReminderController Reminders { get { return reminders; } }
 
@@ -95,8 +97,11 @@ namespace CornerTodo
                 StopRecurringRule = delegate(TodoItem item) { StopRecurringRule(item.RecurringRuleId); }
             });
             Content = panel.Surface;
+            rowFileDrop = new TaskRowFileDrop(this, panel,
+                delegate { return !disposed && !HostLost && !dialogOpen && !menuOpen && !applicationInteraction.IsBusy; },
+                AddDroppedFileLinks, ShowStatus);
             interaction = new PanelController(this, panel.Header, panel.Grip, panelHost ?? new DesktopPanelHost(this),
-                delegate { return menuOpen || dialogOpen || applicationInteraction.IsBusy; },
+                delegate { return menuOpen || dialogOpen || applicationInteraction.IsBusy || rowFileDrop.IsActive; },
                 delegate { return HostLost; }, ScheduleSave, ResumeAttention, panelClock ?? delegate { return DateTime.UtcNow; });
             interaction.EdgeHiddenChanged += EdgeHiddenChanged;
             saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(650) };
@@ -107,7 +112,7 @@ namespace CornerTodo
                     if (InteractionBlocked) {
                         deferredRender = true;
                         DateTime now = DateTime.Now;
-                        panel.UpdateHeader(this.state, now, preview);
+                        panel.UpdateHeader(this.state, now, preview, appearancePreview);
                         panel.UpdateTimes(now);
                         RefreshTaskWindows(now);
                     }
@@ -168,6 +173,7 @@ namespace CornerTodo
         {
             if (disposed) return;
             disposed = true;
+            rowFileDrop.Clear();
             if (deadlineCalendar != null) deadlineCalendar.Close();
             if (quadrantWindow != null) quadrantWindow.Close();
             reminders.Dispose();
@@ -193,6 +199,7 @@ namespace CornerTodo
 
         private void Render()
         {
+            rowFileDrop.Clear();
             DateTime now = DateTime.Now;
             dateStamp = now.ToString("yyyyMMddHHmmss"); deferredRender = false;
             panel.Render(state, now, preview, appearancePreview);
@@ -209,7 +216,7 @@ namespace CornerTodo
             if (!InteractionBlocked) Render();
             else {
                 DateTime now = DateTime.Now;
-                panel.UpdateHeader(state, now, preview);
+                panel.UpdateHeader(state, now, preview, appearancePreview);
                 panel.UpdateTimes(now);
                 RefreshTaskWindows(now);
             }
@@ -297,11 +304,8 @@ namespace CornerTodo
             var appearance = new MenuItem { Header = "外观设置…" }; appearance.Click += delegate { EditAppearance(); }; menu.Items.Add(appearance);
             var readable = new MenuItem { Header = "恢复清晰浅色" };
             readable.Click += delegate {
-                AppearanceSettings light = AppearanceSettings.CreateLight();
                 AppearanceSettings current = AppearanceSettings.Normalize(state.Settings.Appearance);
-                light.TextScale = current.TextScale;
-                light.ShowPanelTitle = current.ShowPanelTitle;
-                TrySaveAppearance(light);
+                TrySaveAppearance(current.WithColorsFrom(AppearanceSettings.CreateLight()));
             }; menu.Items.Add(readable);
             menu.Items.Add(new Separator());
             var display = new MenuItem { Header = "显示方式", Tag = "display-mode" };
@@ -515,7 +519,18 @@ namespace CornerTodo
             child.Top = Math.Max(area.Top + 12, Math.Min(top, area.Bottom - child.Height - 12));
         }
 
-        internal bool TrySaveFileLinks(string taskId, System.Collections.Generic.IEnumerable<string> links)
+        private bool AddDroppedFileLinks(string taskId, System.Collections.Generic.List<string> paths)
+        {
+            TodoItem item = session.Snapshot().Items.FirstOrDefault(candidate => candidate.Id == taskId);
+            if (item == null) { ShowStatus("该待办已删除，无法关联。"); return false; }
+            var existing = FileLinkRules.Normalize(item.FileLinks);
+            var merged = FileLinkRules.Normalize(existing.Concat(paths));
+            int added = merged.Count - existing.Count;
+            if (added == 0) { ShowStatus("所选文件或文件夹已关联到这条待办。"); return true; }
+            return TrySaveFileLinks(taskId, merged, "已关联 " + added + " 项。");
+        }
+
+        internal bool TrySaveFileLinks(string taskId, System.Collections.Generic.IEnumerable<string> links, string successMessage = null)
         {
             if (disposed || HostLost) return false;
             // Only persistence failure may reject a saved association. A later
@@ -523,7 +538,10 @@ namespace CornerTodo
             try { session.SetFileLinks(taskId, links); }
             catch (Exception error) { ShowStatus("文件关联未保存。" + error.Message); return false; }
             state = session.Snapshot();
-            try { Render(); }
+            try {
+                Render();
+                if (successMessage != null) ShowStatus(successMessage);
+            }
             catch (Exception error) {
                 Diagnostics.Log("File associations saved; task views failed to refresh: " + error);
                 ShowStatus("文件关联已保存，界面暂未刷新。请关闭文件列表后重试。");

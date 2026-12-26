@@ -46,6 +46,9 @@ internal static class FileLinkTests
         Assert(normalized.SequenceEqual(new[] { input[3], input[5], input[7], input[8], input[9], input[10], input[11] }),
             "Windows case-insensitive/POSIX case-sensitive deduplication or original spelling was lost.");
         Assert(input.Count == 12 && input[0] == null, "Normalizing changed the caller's input.");
+        var folder = @"D:/季度材料";
+        Assert(FileLinkRules.Normalize(new[] { folder, @"d:\季度材料\" }).SequenceEqual(new[] { folder }),
+            "An existing directory link was duplicated because of slash spelling or a trailing separator.");
         normalized.Clear();
         Assert(input.Count == 12, "Normalized result shares its list with the caller.");
         Assert(FileLinkRules.Normalize(null).Count == 0 && FileLinkRules.Copy(null).Count == 0, "Null collections did not use independent empty lists.");

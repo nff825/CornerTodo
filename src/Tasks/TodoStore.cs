@@ -214,7 +214,8 @@ namespace CornerTodo
                                 { "BackgroundColor", appearance.BackgroundColor },
                                 { "PrimaryTextColor", appearance.PrimaryTextColor },
                                 { "SecondaryTextColor", appearance.SecondaryTextColor },
-                                { "TextScale", appearance.TextScale }, { "ShowPanelTitle", appearance.ShowPanelTitle }
+                                { "TextScale", appearance.TextScale }, { "ShowPanelTitle", appearance.ShowPanelTitle },
+                                { "ShowTodayDate", appearance.ShowTodayDate }, { "UrgencySummaryMode", (int)appearance.UrgencySummaryMode }
                             }
                         }
                     }
@@ -367,6 +368,9 @@ namespace CornerTodo
             if (fields.TryGetValue("PrimaryTextColor", out field)) appearance.PrimaryTextColor = field as string;
             if (fields.TryGetValue("SecondaryTextColor", out field)) appearance.SecondaryTextColor = field as string;
             if (fields.TryGetValue("ShowPanelTitle", out field) && field is bool) appearance.ShowPanelTitle = (bool)field;
+            if (fields.TryGetValue("ShowTodayDate", out field) && field is bool) appearance.ShowTodayDate = (bool)field;
+            if (fields.TryGetValue("UrgencySummaryMode", out field) && field is int)
+                appearance.UrgencySummaryMode = (HeaderSummaryMode)(int)field;
             if (fields.TryGetValue("TextScale", out field)
                 && (field is int || field is long || field is decimal || field is double))
                 appearance.TextScale = Convert.ToDouble(field, CultureInfo.InvariantCulture);

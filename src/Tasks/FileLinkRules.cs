@@ -25,12 +25,13 @@ namespace CornerTodo
                     throw new ArgumentException("关联文件须使用原文件的绝对路径。", "paths");
                 // Keep the first original spelling. Never expand, resolve, inspect,
                 // copy or remove a path, including paths from a different platform.
-                if ((isWindows ? windows : posix).Add(path)) result.Add(path);
+                string key = isWindows ? path.Replace('/', '\\').TrimEnd('\\') : path;
+                if ((isWindows ? windows : posix).Add(key)) result.Add(path);
             }
             return result;
         }
 
-        private static bool WindowsAbsolute(string path)
+        internal static bool WindowsAbsolute(string path)
         {
             if (path.Length >= 3 && IsDriveLetter(path[0]) && path[1] == ':' && IsSeparator(path[2])) return true;
             if (!path.StartsWith(@"\\", StringComparison.Ordinal)) return false;

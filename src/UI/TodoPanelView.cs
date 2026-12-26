@@ -123,24 +123,36 @@ namespace CornerTodo
             if (state == null) throw new ArgumentNullException("state");
             AppearanceSettings appearance = appearancePreview ?? state.Settings.Appearance;
             ApplyPalette(appearance);
-            bool showTitle = appearance == null || appearance.ShowPanelTitle;
-            TitleText.Visibility = showTitle ? Visibility.Visible : Visibility.Collapsed;
-            DateText.Margin = new Thickness(0, showTitle ? 4 : 0, 0, 0);
-            UpdateHeader(state, now, preview);
+            UpdateHeader(state, now, preview, appearance);
             double previousScroll = Scroll.VerticalOffset;
             taskList.Render(state, now, Palette);
             UpdateCollapsed(state, now);
             Scroll.ScrollToVerticalOffset(previousScroll);
         }
 
-        internal void UpdateHeader(TodoState state, DateTime now, bool preview)
+        internal void UpdateHeader(TodoState state, DateTime now, bool preview, AppearanceSettings appearancePreview = null)
         {
+            AppearanceSettings appearance = appearancePreview ?? state.Settings.Appearance ?? AppearanceSettings.CreateLight();
             int overdue = TodoRules.OverdueCount(state, now);
             int urgent = TodoRules.UrgentCount(state, now);
-            string summary = "逾期 " + overdue + " 项 · 6小时内 " + urgent + " 项";
+            string overdueLabel = "逾期 " + overdue + " 项";
+            string urgentLabel = "6小时内 " + urgent + " 项";
+            string summary = overdueLabel + " · " + urgentLabel;
+            bool showSummary = appearance.UrgencySummaryMode != HeaderSummaryMode.Hidden;
+            if (appearance.UrgencySummaryMode == HeaderSummaryMode.WhenUrgent) {
+                showSummary = overdue > 0 || urgent > 0;
+                if (overdue == 0) summary = urgentLabel;
+                else if (urgent == 0) summary = overdueLabel;
+            }
+            bool collapsed = state.Settings.Collapsed;
+            TitleText.Visibility = appearance.ShowPanelTitle ? Visibility.Visible : Visibility.Collapsed;
+            DateText.Visibility = (collapsed && showSummary) || appearance.ShowTodayDate ? Visibility.Visible : Visibility.Collapsed;
+            DateText.Margin = new Thickness(0, appearance.ShowPanelTitle ? 4 : 0, 0, 0);
+            DateText.Text = collapsed && showSummary ? summary : now.ToString("M月d日 · dddd", CultureInfo.GetCultureInfo("zh-CN")) + (preview ? " · 示例" : "");
+            AttentionText.Visibility = !collapsed && showSummary ? Visibility.Visible : Visibility.Collapsed;
+            AttentionText.Margin = new Thickness(0, appearance.ShowPanelTitle || appearance.ShowTodayDate ? 7 : 0, 0, 0);
             AttentionText.Text = summary;
             AttentionText.Foreground = overdue > 0 ? Palette.Warning : urgent > 0 ? Palette.Urgent : Palette.Muted;
-            DateText.Text = state.Settings.Collapsed ? summary : now.ToString("M月d日 · dddd", CultureInfo.GetCultureInfo("zh-CN")) + (preview ? " · 示例" : "");
             int pending = TodoRules.Pending(state).Count();
             edgePending.Text = pending.ToString(CultureInfo.InvariantCulture);
             edgePending.FontSize = pending < 100 ? 24 : pending < 1000 ? 18 : 14;
@@ -191,7 +203,6 @@ namespace CornerTodo
         {
             bool collapsed = state.Settings.Collapsed;
             Scroll.Visibility = AddButton.Visibility = Grip.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
-            AttentionText.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
             Grip.IsEnabled = !state.Settings.EffectiveAutoExpand || TodoRules.Expansion(state, now) <= 0.00001;
             Grip.Opacity = Grip.IsEnabled ? 1 : 0.3;
             Grip.ToolTip = Grip.IsEnabled ? "调整常态大小" : "当前按截止时间扩大；关闭自动扩展后可调整常态大小";

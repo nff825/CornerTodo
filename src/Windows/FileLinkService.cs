@@ -4,7 +4,9 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Interop;
 using Microsoft.Win32;
+using Forms = System.Windows.Forms;
 
 namespace CornerTodo
 {
@@ -12,6 +14,7 @@ namespace CornerTodo
     {
         IList<string> PickFiles(Window owner);
         string PickReplacement(Window owner, string currentPath);
+        string PickFolder(Window owner, string currentPath);
         void Open(string path);
         void Locate(string path);
     }
@@ -24,7 +27,7 @@ namespace CornerTodo
             OpenFileDialog dialog = CreateDialog("关联本地文件", true);
             if (Show(dialog, owner) != true) return new List<string>();
             var selected = new List<string>();
-            foreach (string path in dialog.FileNames) selected.Add(ExistingFile(path));
+            foreach (string path in dialog.FileNames) selected.Add(ExistingPath(path));
             return selected;
         }
 
@@ -41,12 +44,28 @@ namespace CornerTodo
                 catch (NotSupportedException) { }
                 catch (PathTooLongException) { }
             }
-            return Show(dialog, owner) == true ? ExistingFile(dialog.FileName) : null;
+            return Show(dialog, owner) == true ? ExistingPath(dialog.FileName) : null;
+        }
+
+        public string PickFolder(Window owner, string currentPath)
+        {
+            using (var dialog = new Forms.FolderBrowserDialog { Description = "选择要关联的文件夹", ShowNewFolderButton = false }) {
+                if (IsWindowsAbsolutePath(currentPath) && Directory.Exists(currentPath)) dialog.SelectedPath = currentPath;
+                IntPtr handle = owner == null ? IntPtr.Zero : new WindowInteropHelper(owner).Handle;
+                Forms.DialogResult result = handle == IntPtr.Zero ? dialog.ShowDialog() : dialog.ShowDialog(new DialogOwner(handle));
+                return result == Forms.DialogResult.OK ? ExistingPath(dialog.SelectedPath) : null;
+            }
+        }
+
+        private sealed class DialogOwner : Forms.IWin32Window
+        {
+            internal DialogOwner(IntPtr handle) { Handle = handle; }
+            public IntPtr Handle { get; private set; }
         }
 
         public void Open(string path)
         {
-            string existing = ExistingFile(path);
+            string existing = ExistingPath(path);
             try {
                 // ShellExecute opens the document's registered default action.
                 // The path is a FileName value, never executable command text.
@@ -61,7 +80,7 @@ namespace CornerTodo
 
         public void Locate(string path)
         {
-            string existing = ExistingFile(path);
+            string existing = ExistingPath(path);
             string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
             try {
                 using (Process process = Process.Start(new ProcessStartInfo {
@@ -87,7 +106,7 @@ namespace CornerTodo
             return owner == null ? dialog.ShowDialog() : dialog.ShowDialog(owner);
         }
 
-        private static string ExistingFile(string path)
+        internal static string ExistingPath(string path)
         {
             if (!IsWindowsAbsolutePath(path))
                 throw new InvalidOperationException("此文件位置无法在当前电脑打开，请选择本机文件重新关联。");
@@ -96,16 +115,19 @@ namespace CornerTodo
             catch (ArgumentException error) { throw InvalidPath(error); }
             catch (NotSupportedException error) { throw InvalidPath(error); }
             catch (PathTooLongException error) { throw InvalidPath(error); }
+            if (Directory.Exists(full)) {
+                string root = Path.GetPathRoot(full);
+                return full.Length > root.Length ? full.TrimEnd(Path.DirectorySeparatorChar) : full;
+            }
             if (!File.Exists(full))
-                throw new FileNotFoundException("找不到文件，可能已被移动、重命名或暂时无法访问。请重新关联。", full);
+                throw new FileNotFoundException("找不到文件或文件夹，可能已被移动、重命名或暂时无法访问。请重新关联。", full);
             return full;
         }
 
         private static bool IsWindowsAbsolutePath(string path)
         {
             if (String.IsNullOrWhiteSpace(path)) return false;
-            if (path.StartsWith("\\\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal)) return true;
-            return path.Length >= 3 && Char.IsLetter(path[0]) && path[1] == ':' && (path[2] == '\\' || path[2] == '/');
+            return FileLinkRules.WindowsAbsolute(path.Replace('/', '\\'));
         }
 
         private static Exception InvalidPath(Exception error)

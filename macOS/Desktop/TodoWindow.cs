@@ -415,11 +415,8 @@ public sealed class TodoWindow : Window
             Menu("添加待办", () => Edit(null)), panelToggle, new Separator(),
             Menu("外观设置…", EditAppearance), Menu("恢复清晰浅色", () => Execute(() =>
             {
-                var light = AppearanceSettings.CreateLight();
                 var current = AppearanceSettings.Normalize(state.Settings.Appearance);
-                light.TextScale = current.TextScale;
-                light.ShowPanelTitle = current.ShowPanelTitle;
-                session.SetAppearance(light);
+                session.SetAppearance(current.WithColorsFrom(AppearanceSettings.CreateLight()));
             })),
             new Separator(), automatic, hiding, Menu("恢复右上角位置", RestorePanel), Menu("使用说明", ShowHelp), new Separator(), Menu("退出 CornerTodo", requestExit) } };
         menu.Opened += (_, _) => {

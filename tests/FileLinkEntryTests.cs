@@ -22,6 +22,7 @@ internal static class FileLinkEntryTests
         PanelRouting(outputDirectory);
         SecondaryViewRouting();
         MainWindowPersistence();
+        TaskRowDrops(outputDirectory);
         Placement();
         Console.WriteLine("PASS: " + checks + " file-link entry/controller assertions; unshown windows, fake persistence, no opened files.");
     }
@@ -136,10 +137,76 @@ internal static class FileLinkEntryTests
         finally { window.Close(); }
     }
 
+    private static void TaskRowDrops(string outputDirectory)
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "CornerTodo-RowDrop-" + Guid.NewGuid().ToString("N"));
+        string folder = Directory.CreateDirectory(Path.Combine(directory, "汇报材料")).FullName;
+        string file = Path.Combine(folder, "补充数据.xlsx");
+        File.WriteAllText(file, "fixture");
+        var store = new MemoryStore();
+        var session = new TodoSession(store, Fixture(), false, delegate { return Now; });
+        var window = new MainWindow(new TodoStore(directory), session, true, true,
+            new UnavailableStartupManager(null), new FakePanelHost(), new ApplicationInteraction());
+        try {
+            var drag = window.RowFileDrop;
+            var data = new DataObject(DataFormats.FileDrop, new[] { file, folder, file });
+            const DragDropEffects allowed = DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link;
+            var linked = Find<Button>(window, "TaskFiles_linked");
+            var done = Find<Button>(window, "TaskFiles_done");
+            Check(window.AllowDrop && linked.AllowDrop, "The window or a nested row button is missing WPF drop targeting.");
+            Check(drag.Hover(linked, data, allowed) == DragDropEffects.Link && drag.IsActive, "A file did not highlight the nested row target.");
+            Check(window.Interaction.IsInteractionBlocked, "Geometry or refresh could replace the active drag target.");
+            Border outline = Find<Border>(window, "FileDropTarget");
+            Check(outline != null && !outline.IsHitTestVisible && Object.Equals(((Grid)outline.Parent).Tag, "linked"),
+                "The outline blocks incoming drag events or decorates a different row.");
+            drag.Leave();
+            drag.Hover(linked, data, allowed);
+            Check(ReferenceEquals(outline, Find<Border>(window, "FileDropTarget")), "Moving inside a task unnecessarily replaced its outline.");
+            if (!String.IsNullOrEmpty(outputDirectory)) Render(window.Panel.Surface, 480, 610, outputDirectory, "file-drop-task-row.png");
+            Check(drag.Hover(done, data, allowed) == DragDropEffects.Link && outline.Parent == null &&
+                Object.Equals(((Grid)Find<Border>(window, "FileDropTarget").Parent).Tag, "done"), "Changing tasks left stale highlights.");
+            Check(drag.Hover(window.Panel.AddButton, data, allowed) == DragDropEffects.None && !drag.IsActive &&
+                drag.Drop(window.Panel.Header, data, allowed) == DragDropEffects.None && store.Saves == 0, "Non-task areas accepted or highlighted a drop.");
+            Check(drag.Hover(done, new DataObject(DataFormats.Text, file), allowed) == DragDropEffects.None &&
+                drag.Drop(done, data, DragDropEffects.Move) == DragDropEffects.None, "Text or move-only input advertised a destructive or invalid effect.");
+            window.Panel.SetEdgeHidden(true);
+            Check(drag.Drop(done, data, allowed) == DragDropEffects.None &&
+                drag.Hover(window.Panel.EdgeButton, data, allowed) == DragDropEffects.None, "A hidden list or its edge capsule accepted documents.");
+            window.Panel.SetEdgeHidden(false);
+            var bad = new DataObject(DataFormats.FileDrop, new[] { file, Path.Combine(directory, "missing") });
+            Check(drag.Drop(done, bad, allowed) == DragDropEffects.None && store.Saves == 0 &&
+                window.CurrentState.Items.Single(i => i.Id == "done").FileLinks.Count == 1, "Part of an invalid batch was persisted.");
+            store.Fail = true;
+            Check(drag.Drop(linked, data, allowed) == DragDropEffects.None && !drag.IsActive &&
+                window.Panel.StatusText.Text.Contains("未保存") && window.CurrentState.Items[0].FileLinks.Count == 2,
+                "A failed drop reported success or overwrote associations.");
+            store.Fail = false;
+            Check(drag.Drop(done, data, allowed) == DragDropEffects.Link && store.Saves == 1, "A retry did not save both paths once.");
+            TodoItem changed = window.CurrentState.Items.Single(item => item.Id == "done");
+            Check(changed.IsCompleted && changed.FileLinks.SequenceEqual(new[] { @"C:\研究资料\实验记录.docx", file, folder }) &&
+                window.CurrentState.Items[0].FileLinks.Count == 2, "An append changed status, another task, link order or original paths.");
+            done = Find<Button>(window, "TaskFiles_done");
+            Check(AutomationProperties.GetName(done).Contains("3"), "The paperclip did not reflect the appended paths.");
+            Check(drag.Drop(done, data, DragDropEffects.Copy) == DragDropEffects.Copy && store.Saves == 1,
+                "Repeating a successful drop duplicated links or wrote unchanged data.");
+            Check(drag.Drop(linked, data, allowed) == DragDropEffects.None, "A stale detached row accepted a drop after refresh.");
+            Check(File.ReadAllText(file) == "fixture" && Directory.Exists(folder), "Dropping moved an original or changed its contents.");
+        }
+        finally {
+            window.Dispose(); window.Close();
+            File.Delete(file); Directory.Delete(folder); Directory.Delete(directory);
+        }
+    }
+
     private sealed class MemoryStore : ITodoStore
     {
         internal bool Fail;
-        public void Save(TodoState state) { if (Fail) throw new IOException("Synthetic file-link write failure."); }
+        internal int Saves;
+        public void Save(TodoState state)
+        {
+            if (Fail) throw new IOException("Synthetic file-link write failure.");
+            Saves++;
+        }
     }
 
     private sealed class FakePanelHost : IPanelHost

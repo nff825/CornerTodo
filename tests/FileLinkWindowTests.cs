@@ -148,6 +148,10 @@ internal static class FileLinkWindowTests
             fixture.Service.Replacement = Second;
             Menu(fixture.Window, "FileLinkRelink_0", 0).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Check(fixture.Window.CurrentLinks.SequenceEqual(new[] { Second }), "Relinking to an existing association retained a duplicate.");
+            fixture.Service.Replacement = @"C:\季度汇报材料";
+            Menu(fixture.Window, "FileLinkRelinkFolder_0", 0).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            Check(fixture.Service.FolderPicked && fixture.Window.CurrentLinks.Single() == fixture.Service.Replacement,
+                "A missing folder could not be relinked through the folder picker.");
             Check(fixture.Item.FileLinks.SequenceEqual(new[] { First, Second }), "Relinking mutated the caller's task.");
         }
     }
@@ -271,6 +275,7 @@ internal static class FileLinkWindowTests
     {
         internal IList<string> Picked = new List<string>();
         internal string Replacement, ReplacedPath;
+        internal bool FolderPicked;
         internal Window LastOwner;
         internal Exception OpenError, LocateError;
         internal readonly List<string> Opened = new List<string>(), Located = new List<string>();
@@ -278,6 +283,7 @@ internal static class FileLinkWindowTests
         internal int Calls { get { return Picks + Replacements + Opened.Count + Located.Count; } }
         public IList<string> PickFiles(Window owner) { LastOwner = owner; Picks++; return Picked; }
         public string PickReplacement(Window owner, string path) { LastOwner = owner; Replacements++; ReplacedPath = path; return Replacement; }
+        public string PickFolder(Window owner, string path) { FolderPicked = true; return PickReplacement(owner, path); }
         public void Open(string path) { Opened.Add(path); if (OpenError != null) throw OpenError; }
         public void Locate(string path) { Located.Add(path); if (LocateError != null) throw LocateError; }
     }

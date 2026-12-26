@@ -34,6 +34,8 @@ namespace CornerTodo
         private readonly Slider textScale;
         private readonly TextBlock textScaleValue;
         private readonly CheckBox showPanelTitle;
+        private readonly CheckBox showTodayDate;
+        private readonly Dictionary<HeaderSummaryMode, RadioButton> summaryChoices = new Dictionary<HeaderSummaryMode, RadioButton>();
         private readonly TextBlock error;
         private AppearanceSettings current;
         private bool updating;
@@ -96,13 +98,18 @@ namespace CornerTodo
             AddPreset(presetGrid, 2, "original", "原版通透");
             body.Children.Add(presetGrid);
 
-            showPanelTitle = new CheckBox { Content = "显示「待办清单」标题", Foreground = Ink,
-                VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 16, 0, 0) };
-            AutomationProperties.SetName(showPanelTitle, "显示「待办清单」标题");
-            RoutedEventHandler titleChanged = delegate { if (!updating) ReadAndPreview(); };
-            showPanelTitle.Checked += titleChanged;
-            showPanelTitle.Unchecked += titleChanged;
-            body.Children.Add(showPanelTitle);
+            var headerOptions = new WrapPanel { Margin = new Thickness(0, 13, 0, 0) };
+            showPanelTitle = AddHeaderToggle(headerOptions, "显示「待办清单」标题");
+            showTodayDate = AddHeaderToggle(headerOptions, "显示今天日期与星期");
+            body.Children.Add(headerOptions);
+            var summaryOptions = new WrapPanel { Margin = new Thickness(0, 5, 0, 0) };
+            var summaryLabel = Text("紧急统计", 13, Ink);
+            summaryLabel.Margin = new Thickness(0, 3, 13, 3);
+            summaryOptions.Children.Add(summaryLabel);
+            AddSummaryChoice(summaryOptions, HeaderSummaryMode.Always, "始终显示");
+            AddSummaryChoice(summaryOptions, HeaderSummaryMode.WhenUrgent, "仅有逾期或临期时显示");
+            AddSummaryChoice(summaryOptions, HeaderSummaryMode.Hidden, "隐藏");
+            body.Children.Add(summaryOptions);
 
             Grid textSizeGrid = new Grid();
             textSizeGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -231,9 +238,29 @@ namespace CornerTodo
             else if (String.Equals(preset, "original", StringComparison.OrdinalIgnoreCase) || preset == "原版通透")
                 selected = AppearanceSettings.CreateOriginal();
             else throw new ArgumentException("Unknown appearance preset.", "preset");
-            selected.TextScale = current.TextScale;
-            selected.ShowPanelTitle = current.ShowPanelTitle;
-            ApplyAppearance(selected, true);
+            ApplyAppearance(current.WithColorsFrom(selected), true);
+        }
+
+        private CheckBox AddHeaderToggle(Panel row, string label)
+        {
+            var control = new CheckBox { Content = label, Foreground = Ink, VerticalContentAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 3, 12, 3) };
+            AutomationProperties.SetName(control, label);
+            RoutedEventHandler changed = delegate { if (!updating) ReadAndPreview(); };
+            control.Checked += changed;
+            control.Unchecked += changed;
+            row.Children.Add(control);
+            return control;
+        }
+
+        private void AddSummaryChoice(Panel row, HeaderSummaryMode mode, string label)
+        {
+            var choice = new RadioButton { Content = label, Foreground = Ink, FontSize = 13,
+                VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 3, 12, 3) };
+            AutomationProperties.SetName(choice, "紧急统计：" + label);
+            choice.Checked += delegate { if (!updating) ReadAndPreview(); };
+            summaryChoices.Add(mode, choice);
+            row.Children.Add(choice);
         }
 
         internal bool TrySetColor(string role, string hex)
@@ -354,6 +381,9 @@ namespace CornerTodo
             candidate.BackgroundTransparency = transparency.Value;
             candidate.TextScale = textScale.Value / 100.0;
             candidate.ShowPanelTitle = showPanelTitle.IsChecked == true;
+            candidate.ShowTodayDate = showTodayDate.IsChecked == true;
+            foreach (var choice in summaryChoices)
+                if (choice.Value.IsChecked == true) candidate.UrgencySummaryMode = choice.Key;
             string firstError = null;
             foreach (ColorControl control in colorControls)
             {
@@ -384,6 +414,8 @@ namespace CornerTodo
                 textScale.Value = current.TextScale * 100;
                 textScaleValue.Text = FormatTransparency(current.TextScale * 100);
                 showPanelTitle.IsChecked = current.ShowPanelTitle;
+                showTodayDate.IsChecked = current.ShowTodayDate;
+                summaryChoices[current.UrgencySummaryMode].IsChecked = true;
                 foreach (ColorControl control in colorControls)
                 {
                     string color = GetColor(current, control.Role);
@@ -403,9 +435,7 @@ namespace CornerTodo
             {
                 AppearanceSettings preset = pair.Key == "light" ? AppearanceSettings.CreateLight() :
                     pair.Key == "dark" ? AppearanceSettings.CreateDark() : AppearanceSettings.CreateOriginal();
-                preset.TextScale = current.TextScale;
-                preset.ShowPanelTitle = current.ShowPanelTitle;
-                bool selected = current.Matches(preset);
+                bool selected = current.Matches(current.WithColorsFrom(preset));
                 pair.Value.Button.BorderBrush = selected ? Accent : Outline;
                 pair.Value.Button.BorderThickness = new Thickness(selected ? 2 : 1);
                 pair.Value.Selected.Visibility = selected ? Visibility.Visible : Visibility.Hidden;

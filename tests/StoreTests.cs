@@ -56,6 +56,7 @@ internal static class StoreTests
             Run("Cloning and normalization isolate live appearance from draft edits", AppearanceCloneIsolation);
             Run("Optional text scale defaults independently and accepts supported saved values", TextScaleReadCompatibility);
             Run("Panel title is visible by default, tolerates invalid input and round-trips independently", PanelTitlePersistence);
+            Run("Optional header controls default safely and survive restarting", HeaderOptionsPersistence);
             Run("Text scale saves with existing data version and repairs invalid fields independently", TextScalePersistence);
             Run("Legacy importance defaults false and migrates to the current schema only on save", ImportanceCompatibility);
             Run("Quadrant thresholds and independent importance persist and repair optional fields", QuadrantPersistence);
@@ -885,6 +886,31 @@ internal static class StoreTests
             AssertAppearanceTask(loaded);
             Assert(loaded.Settings.Appearance.ShowPanelTitle == visible && loaded.Settings.Appearance.TextScale == 1.25,
                 "Display title changed after restarting.");
+        }
+    }
+
+    private static void HeaderOptionsPersistence()
+    {
+        TodoStore store = Store("header-options");
+        Directory.CreateDirectory(Path.GetDirectoryName(store.DataFilePath));
+        foreach (string fields in new[] { "", ",\"ShowTodayDate\":\"no\",\"UrgencySummaryMode\":14",
+            ",\"UrgencySummaryMode\":\"Hidden\"", ",\"UrgencySummaryMode\":1.5" }) {
+            string document = AppearanceDocument("{\"Appearance\":{\"ShowPanelTitle\":false" + fields + "}}");
+            File.WriteAllText(store.DataFilePath, document, Encoding.UTF8);
+            TodoState restored = store.Load();
+            AssertAppearanceTask(restored);
+            Assert(restored.Settings.Appearance.ShowTodayDate && !restored.Settings.Appearance.ShowPanelTitle &&
+                restored.Settings.Appearance.UrgencySummaryMode == HeaderSummaryMode.Always && store.LoadWarning == null,
+                "Invalid or missing header preferences must default independently.");
+            Assert(File.ReadAllText(store.DataFilePath) == document, "Opening old header preferences changed the source file.");
+        }
+        TodoState state = store.Load();
+        foreach (HeaderSummaryMode mode in Enum.GetValues(typeof(HeaderSummaryMode))) {
+            state.Settings.Appearance.ShowTodayDate = false;
+            state.Settings.Appearance.UrgencySummaryMode = mode;
+            store.Save(state);
+            var reopened = new TodoStore(Path.GetDirectoryName(store.DataFilePath)).Load();
+            Assert(reopened.Settings.Appearance.Matches(state.Settings.Appearance), "Header settings changed on restart.");
         }
     }
 
