@@ -22,6 +22,8 @@ internal static class StoreTests
             Run("Unicode, timestamps, status and window settings survive restart", UnicodeRoundTrip);
             Run("Every successful replacement preserves the previous generation", BackupGenerations);
             Run("A locked destination cannot destroy the last saved data", FailedSavePreservesData);
+            Run("Stale sessions cannot overwrite a new, edited or removed document", ConcurrentSessions);
+            Run("A competing writer blocks publication and recovery preserves the good backup", WriterExclusion);
             Run("A corrupt main file is archived and recovered from backup", CorruptMainRecovery);
             Run("Invalid UTF-8 bytes are preserved and recover from backup", InvalidUtf8Recovery);
             Run("Unrecoverable JSON remains available and produces a warning", UnrecoverableJson);
@@ -183,6 +185,64 @@ internal static class StoreTests
         Assert(original.SequenceEqual(File.ReadAllBytes(store.DataFilePath)), "Failed save modified the original bytes.");
         Assert(store.Load().Items[0].Text == "原始资料", "Failed save lost the original task.");
         Assert(Directory.GetFiles(Path.GetDirectoryName(store.DataFilePath), ".todos-*.tmp").Length == 0, "Failed save left a partial temporary file.");
+    }
+
+    private static void ConcurrentSessions()
+    {
+        TodoStore first = Store("shared"), other = Store("shared");
+        TodoState stale = other.Load();
+        first.Save(State("初稿"));
+        stale.Settings.AlwaysOnTop = true;
+        ExpectConflict(other, stale);
+        Assert(!File.Exists(first.DataFilePath + ".bak") && other.Load().Items.Single().Text == "初稿",
+            "Saving settings from an empty session replaced the first writer's tasks.");
+
+        TodoState loaded = other.Load();
+        DateTime stamp = File.GetLastWriteTimeUtc(first.DataFilePath);
+        first.Save(State("新稿"));
+        File.SetLastWriteTimeUtc(first.DataFilePath, stamp);
+        byte[] current = File.ReadAllBytes(first.DataFilePath), previous = File.ReadAllBytes(first.DataFilePath + ".bak");
+        Assert(current.Length == previous.Length, "The concurrency fixture should have equal-length documents.");
+        ExpectConflict(other, loaded);
+        Assert(current.SequenceEqual(File.ReadAllBytes(first.DataFilePath)) &&
+            previous.SequenceEqual(File.ReadAllBytes(first.DataFilePath + ".bak")), "Conflict changed the main or backup.");
+        loaded = other.Load();
+        loaded.Items.Single().Text = "重新打开后保存";
+        other.Save(loaded);
+        Assert(first.Load().Items.Single().Text == "重新打开后保存", "Reload did not reset the baseline.");
+        File.Delete(first.DataFilePath);
+        ExpectConflict(first, loaded);
+        Assert(!File.Exists(first.DataFilePath), "A stale session recreated a deleted main.");
+    }
+
+    private static void ExpectConflict(TodoStore store, TodoState state)
+    {
+        try { store.Save(state); }
+        catch (IOException error) { if (error.Message.Contains("未覆盖")) return; throw; }
+        throw new Exception("Expected the stale save to be refused.");
+    }
+
+    private static void WriterExclusion()
+    {
+        TodoStore store = Store("writer-lock");
+        store.Save(State("健康备份"));
+        byte[] healthy = File.ReadAllBytes(store.DataFilePath);
+        store.Save(State("下一版"));
+        string directory = Path.GetDirectoryName(store.DataFilePath);
+        File.WriteAllText(store.DataFilePath, "broken");
+        TodoState recovered;
+        using (TodoStore.AcquireWriter(directory))
+        {
+            recovered = store.Load();
+            Assert(recovered.Items.Single().Text == "健康备份" && File.ReadAllText(store.DataFilePath) == "broken",
+                "Automatic repair ignored the active writer.");
+        }
+        recovered.Items.Single().Text = "保留备份";
+        store.Save(recovered);
+        Assert(healthy.SequenceEqual(File.ReadAllBytes(store.DataFilePath + ".bak")),
+            "A later successful retry rotated damaged bytes over the good backup.");
+        Assert(store.Load().Items.Single().Text == "保留备份" && Directory.GetFiles(directory, ".todos*").Length == 0,
+            "Retry did not commit or left temporary files behind.");
     }
 
     private static void CorruptMainRecovery()

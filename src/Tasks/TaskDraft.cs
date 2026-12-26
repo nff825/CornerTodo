@@ -12,6 +12,9 @@ namespace CornerTodo
         public List<string> FileLinks { get; set; }
         public TaskPriority Priority { get; set; }
         public bool IsImportant { get; set; }
+        public DateTime? PlannedStart { get; set; }
+        public bool HasStartTime { get; set; }
+        public int? Progress { get; set; }
         public DateTime DueDate { get; set; }
         public bool HasDeadline { get; set; }
         public bool HasTime { get; set; }

@@ -47,6 +47,7 @@
     <Compile Include="src/UI/MainWindow.DataImport.cs" />
     <Compile Include="src/Tasks/TaskDraft.cs"><TestGroups>Session</TestGroups></Compile>
     <Compile Include="src/UI/TaskEditor.cs" />
+    <Compile Include="src/UI/TaskEditor.Planning.cs" />
     <Compile Include="src/UI/RecurrenceDatesPicker.cs" />
     <Compile Include="src/UI/FileLinksEditor.cs" />
     <Compile Include="src/UI/FileLinkEntry.cs" />
@@ -55,7 +56,7 @@
     <Compile Include="src/Windows/FileLinkDrop.cs" />
     <Compile Include="src/UI/DeadlineCalendarData.cs" />
     <Compile Include="src/UI/DeadlineCalendarWindow.cs" />
-    <Compile Include="src/Tasks/ChineseHolidayCalendar.cs" />
+    <Compile Include="src/Tasks/ChineseHolidayCalendar.cs"><TestGroups>Store;Session</TestGroups></Compile>
     <Compile Include="src/Tasks/TaskCsvExport.cs" />
     <Compile Include="src/UI/RecordExportWindow.cs" />
     <Compile Include="src/UI/QuadrantWindow.cs" />
@@ -68,6 +69,8 @@
     <Compile Include="src/Tasks/TodoStateCopy.cs"><TestGroups>Session</TestGroups></Compile>
     <Compile Include="src/Tasks/TodoStore.cs"><TestGroups>Store;Session</TestGroups></Compile>
     <Compile Include="src/UI/TodoPanelView.cs" />
+    <Compile Include="src/UI/ProgressView.cs" />
+    <Compile Include="src/UI/ProgressEditor.cs" />
   </ItemGroup>
   <ItemGroup>
     <Reference Include="System"><FrameworkFile>System.dll</FrameworkFile></Reference>
@@ -175,6 +178,15 @@
     <CornerTodoPublicFile Include="docs/releases/v1.16.0.md" />
     <CornerTodoPublicFile Include="docs/releases/v1.16.1.md" />
     <CornerTodoPublicFile Include="docs/releases/v1.17.0.md" />
+    <CornerTodoPublicFile Include="docs/releases/v1.18.0.md" />
+    <CornerTodoPublicFile Include="docs/releases/v1.18.1.md" />
+    <CornerTodoPublicFile Include="docs/releases/v1.18.2.md" />
+    <CornerTodoPublicFile Include="docs/releases/v1.18.3.md" />
+    <CornerTodoPublicFile Include="docs/images/planning-start.png" />
+    <CornerTodoPublicFile Include="docs/images/planning-progress.png" />
+    <CornerTodoPublicFile Include="docs/images/planning-workdays.png" />
+    <CornerTodoPublicFile Include="docs/images/planning-summary.png" />
+    <CornerTodoPublicFile Include="docs/images/planning-pill.png" />
     <CornerTodoPublicFile Include="docs/images/narrow-task-layout.png" />
     <CornerTodoPublicFile Include="docs/images/next-plan.png" />
     <CornerTodoPublicFile Include="docs/images/restore-daily-backup.png" />

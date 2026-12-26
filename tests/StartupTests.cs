@@ -136,6 +136,10 @@ internal static class StartupTests
         StartupManager updated = new StartupManager(moved, data, folder);
         StartupRegistration stale = updated.Inspect();
         Assert(stale.Exists && stale.IsManaged && !stale.MatchesCurrent, "Old location was incorrectly shown as current.");
+        Assert(String.Equals(stale.RegisteredDataDirectory, data, StringComparison.OrdinalIgnoreCase) &&
+            String.Equals(stale.CurrentDataDirectory, data, StringComparison.OrdinalIgnoreCase) &&
+            String.Equals(stale.TargetPath, executable, StringComparison.OrdinalIgnoreCase) &&
+            String.Equals(stale.CurrentTargetPath, moved, StringComparison.OrdinalIgnoreCase), "Inspection lost the two program locations.");
         updated.Enable();
         Assert(updated.Inspect().MatchesCurrent && !old.Inspect().MatchesCurrent, "Explicit location update failed.");
         Assert(Directory.GetFiles(folder).Length == 1, "Replacement left launchable duplicates or backups.");
@@ -147,7 +151,9 @@ internal static class StartupTests
     {
         string folder = DirectoryFor("independent"); StartupManager first = Manager("independent"); first.Enable();
         StartupManager other = new StartupManager(executable, Path.Combine(root, "another data"), folder);
-        Assert(other.Inspect().IsManaged && !other.Inspect().MatchesCurrent, "Independent data directories were conflated.");
+        StartupRegistration stale = other.Inspect();
+        Assert(stale.IsManaged && !stale.MatchesCurrent && String.Equals(stale.RegisteredDataDirectory, data, StringComparison.OrdinalIgnoreCase) &&
+            String.Equals(stale.CurrentDataDirectory, Path.Combine(root, "another data"), StringComparison.OrdinalIgnoreCase), "Independent data directories were conflated.");
         other.Enable();
         Assert(other.Inspect().MatchesCurrent && !first.Inspect().MatchesCurrent, "Explicit data-directory registration update failed.");
     }
@@ -159,6 +165,7 @@ internal static class StartupTests
         manager.Enable(); File.Delete(path);
         StartupRegistration stale = manager.Inspect();
         Assert(stale.Exists && stale.IsManaged && !stale.MatchesCurrent, "A missing target was shown as current.");
+        Assert(String.Equals(stale.RegisteredDataDirectory, data, StringComparison.OrdinalIgnoreCase), "An unavailable EXE hid the known data directory during discovery.");
         ExpectFailure(delegate { manager.Enable(); });
         Assert(stale.TargetPath == manager.Inspect().TargetPath, "Failed enable changed the old registration.");
         manager.Disable(); Assert(!manager.Inspect().Exists, "A stale owned entry could not be removed.");
@@ -211,7 +218,7 @@ internal static class StartupTests
         string folder = DirectoryFor("foreign"); Directory.CreateDirectory(folder);
         string file = LinkFor(folder); WriteForeignLink(file); byte[] before = File.ReadAllBytes(file);
         StartupManager manager = Manager("foreign");
-        Assert(manager.Inspect().Exists && !manager.Inspect().IsManaged && !manager.Inspect().MatchesCurrent,
+        Assert(manager.Inspect().Exists && !manager.Inspect().IsManaged && !manager.Inspect().MatchesCurrent && manager.Inspect().RegisteredDataDirectory == null,
             "A foreign same-name shortcut was adopted.");
         ExpectFailure(delegate { manager.Enable(); }); ExpectFailure(delegate { manager.Disable(); });
         Assert(before.SequenceEqual(File.ReadAllBytes(file)), "A foreign same-name shortcut was overwritten or removed.");

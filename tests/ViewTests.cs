@@ -35,9 +35,12 @@ internal static class ViewTests
             Run("Palette and header projection without model changes", PaletteAndHeaderProjection);
             Run("Scroll position and deadline order survive repaint", ScrollProjection);
             Run("Narrow rows stack tools and expand again without recreating controls", ResponsiveLayout);
+            Run("Panel movement hit tests keep controls interactive during automatic growth", MoveHitTargets);
             Run("Notes entry and compact priority labels preserve task state", NotesAndPriorityProjection);
             Run("Sort selection requests and failed-save rollback", SortRequests);
             Run("Thin elapsed-time bars, hover detail and completed visibility", TimeProgressProjection);
+            Run("Opt-in progress, quadrant means and compact capsule", CompletionProjection);
+            Run("Activatable percentage editor, validation and retry", QuickProgress);
             Run("No-deadline rows preserve task actions without time or attention output", OptionalDeadlineProjection);
             Run("Slim local scrollbar preserves paging, drag, theme and overflow behavior", SlimScrollbarBehavior);
             Run("Edge capsule counts, palette, reveal requests and restored panel", EdgeCapsuleProjection);
@@ -55,7 +58,7 @@ internal static class ViewTests
             TaskCsvExportTests.Run();
             RecordExportWindowTests.Run(args.Length == 0 ? null : args[0]);
             Console.WriteLine("PASS: " + groups + " view behavior groups, " + checks + " checks.");
-            Console.WriteLine("Real control trees and unshown windows; coordinator checks use a memory-only session. No Window.Show, production Data, startup registration or external file opening is used.");
+            Console.WriteLine("Real controls, transparent progress dialogs and a memory-only session. No production Data, startup registration or external file opening is used.");
             Console.WriteLine("Native double-click input still needs interactive verification; this test does not set nonpublic MouseButtonEventArgs state.");
             return 0;
         }
@@ -67,6 +70,8 @@ internal static class ViewTests
     {
         internal bool AcceptCompletion;
         internal bool AcceptSort;
+        internal string ProgressId;
+        internal FrameworkElement ProgressAnchor;
         internal int Adds, Collapses, Menus, CompletedSections, EdgeReveals;
         internal readonly List<Tuple<string, bool>> Completion = new List<Tuple<string, bool>>();
         internal readonly List<string> Edits = new List<string>();
@@ -81,6 +86,7 @@ internal static class ViewTests
                 ShowMenu = delegate { Menus++; }, ToggleCompletedSection = delegate { CompletedSections++; },
                 RevealFromEdge = delegate { EdgeReveals++; },
                 SetCompleted = delegate(TodoItem item, bool target) { Completion.Add(Tuple.Create(item.Id, target)); return AcceptCompletion; },
+                EditProgress = delegate(TodoItem item, FrameworkElement anchor) { ProgressId = item.Id; ProgressAnchor = anchor; },
                 Edit = delegate(TodoItem item) { Edits.Add(item.Id); }, Delete = delegate(TodoItem item) { Deletes.Add(item.Id); },
                 EditNotes = delegate(TodoItem item) { Notes.Add(item.Id); },
                 SetSortMode = delegate(TaskSortMode value) { Sorting.Add(value); return AcceptSort; },
@@ -334,6 +340,84 @@ internal static class ViewTests
         Assert(!Descendants(Row(view, "done")).OfType<Grid>().Any(grid => Object.Equals(grid.Tag, "time-progress")), "Completed row displayed a time bar after repaint.");
     }
 
+    private static void CompletionProjection()
+    {
+        TodoState state = Fixture();
+        state.Items[0].Progress = 0; state.Items[0].PlannedStart = Now.Date.AddDays(1);
+        state.Items[1].Progress = 60; state.Items[2].Progress = 91; state.Items[3].Progress = 55;
+        var untracked = Item("extra", "未跟踪", Now.AddHours(1), false);
+        state.Items.Add(untracked);
+        var summary = new ProgressView.Summary(state, Now);
+        Assert(summary.Counts[2] == 2 && summary.Percents[2] == 76 && summary.Percents[3] == 0 &&
+            summary.Percents[0] == null, "Summary includes untracked or completed tasks, or mistakes zero for missing.");
+        var requests = new Requests();
+        var view = CreateView(requests, state);
+        Assert(Descendants(view.List).OfType<Grid>().Count(x => Object.Equals(x.Tag, "time-progress")) == 1, "Automatic mode doubled up bars.");
+        var row = Row(view, "later");
+        Assert(Descendants(row).OfType<TextBlock>().Any(x => x.Text.Contains("未开始")), "Future start missing.");
+        var change = Descendants(row).OfType<Button>().Single(x => AutomationProperties.GetName(x).StartsWith("修改完成进度"));
+        Assert(Descendants(change).OfType<TextBlock>().Any(x => x.Text == "0%") &&
+            change.ActualWidth > 160 && !Descendants(row).OfType<TextBox>().Any(), "The whole completion bar should open a separate editor.");
+        Click(change);
+        Assert(requests.ProgressId == "later" && requests.ProgressAnchor == change, "Wrong progress task or anchor.");
+        Assert(!Descendants(Row(view, "extra")).OfType<Button>().Any(x => AutomationProperties.GetName(x).StartsWith("修改完成进度")),
+            "Elapsed time must remain read-only.");
+        state.Settings.ProgressMode = ProgressDisplay.Both;
+        view.Render(state, Now, false, null);
+        Assert(Descendants(view.List).OfType<Grid>().Count(x => Object.Equals(x.Tag, "time-progress")) == 4 &&
+            Descendants(view.List).OfType<StackPanel>().Count(x => Object.Equals(x.Tag, "completion-progress")) == 3, "Dual progress mode incorrect.");
+        state.Settings.ProgressMode = ProgressDisplay.Hidden; state.Settings.QuadrantOverview = state.Settings.Collapsed = true;
+        view.Render(state, Now, false, null); Layout(view, 320, 322);
+        Assert(!Descendants(view.List).OfType<FrameworkElement>().Any(x => Object.Equals(x.Tag,"completion-progress") || Object.Equals(x.Tag,"time-progress")), "Hidden mode.");
+        Assert(view.TitleText.Text == "四象限进度" && Descendants(view.Root).OfType<TextBlock>().Any(x => x.Text == "76%") &&
+            view.EdgeButton.ToolTip.ToString().Contains("76%"), "Capsule and overview do not match.");
+        state.Settings.QuadrantOverview = false; view.Render(state, Now, false, null);
+        Assert(view.TitleText.Text == "待办清单" && !view.EdgeButton.ToolTip.ToString().Contains("76%"), "Opt out did not restore standard title and capsule.");
+    }
+
+    private static void QuickProgress()
+    {
+        var item = Fixture().Items[2]; item.Progress = 63;
+        var attempts = new List<int>();
+        var dialog = new ProgressEditor(item, delegate(int value) { attempts.Add(value); return attempts.Count == 2; });
+        dialog.Opacity = 0;
+        Exception failure = null;
+        dialog.ContentRendered += delegate {
+            try {
+                var input = Descendants(dialog).OfType<TextBox>().Single();
+                var slider = Descendants(dialog).OfType<Slider>().Single();
+                var confirm = Descendants(dialog).OfType<Button>().Single(x => x.IsDefault);
+                Assert(dialog.ShowActivated && !dialog.ShowInTaskbar && FocusManager.GetFocusedElement(dialog) == input &&
+                    (!dialog.IsActive || input.IsKeyboardFocused) && input.SelectedText == "63", "Quick edit should focus and select the current value.");
+                Assert(Descendants(dialog).OfType<Button>().Any(x => x.IsCancel), "Esc must have a cancel target.");
+                input.SelectedText = "98.5"; Click(confirm);
+                Assert(attempts.Count == 0 && input.SelectedText == "98.5", "Fractional value accepted or lost.");
+                input.Text = "101"; Click(confirm);
+                Assert(attempts.Count == 0, "Invalid percentage submitted.");
+                slider.Value = 75;
+                Assert(input.Text == "75", "Dragging did not update the percentage.");
+                input.Text = "84";
+                Assert(slider.Value == 84, "Typing did not update the slider.");
+                confirm.Focus(); Click(confirm);
+                Assert(dialog.IsVisible && input.SelectedText == "84" && attempts.SequenceEqual(new[] { 84 }),
+                    "Moving focus or failing to save discarded the draft.");
+                Click(confirm);
+            }
+            catch (Exception ex) { failure = ex; }
+            finally { if (dialog.IsVisible) dialog.Close(); }
+        };
+        bool? result = dialog.ShowDialog();
+        if (failure != null) throw failure;
+        Assert(result == true && attempts.SequenceEqual(new[] { 84, 84 }), "Retry failed.");
+        var cancel = new ProgressEditor(item, delegate(int value) { attempts.Add(value); return true; });
+        cancel.Opacity = 0;
+        cancel.ContentRendered += delegate {
+            Descendants(cancel).OfType<TextBox>().Single().Text = "100";
+            cancel.Close();
+        };
+        Assert(cancel.ShowDialog() != true && attempts.Count == 2 && item.Progress == 63, "Closing committed an unsaved draft.");
+    }
+
     private static void OptionalDeadlineProjection()
     {
         TodoState state = Fixture();
@@ -372,6 +456,62 @@ internal static class ViewTests
         Assert(StateValue(state) == before, "Projecting or operating on an undated task mutated the caller's state.");
     }
 
+    // The panel is laid out without an HWND. Hit-test its real visual tree so
+    // templates, padding and controls covering a sibling all affect the result.
+    private static void CheckMoveHit(TodoPanelView view, FrameworkElement region, double x, double y, bool allowed, string name)
+    {
+        Point point = region.TranslatePoint(new Point(x, y), view.Surface);
+        HitTestResult hit = VisualTreeHelper.HitTest(view.Surface, point);
+        Assert(hit != null, name + " missed the entire surface.");
+        if (!allowed)
+            Assert(hit.VisualHit == region || region.IsAncestorOf(hit.VisualHit), name + " is obscured or misses its hit target.");
+        Assert(PanelController.CanStartMove(hit.VisualHit, view.Surface) == allowed, name + " routed movement incorrectly.");
+    }
+
+    private static void CheckControlHit(TodoPanelView view, FrameworkElement control, string name)
+    {
+        Assert(control.IsEnabled && control.IsHitTestVisible && control.ActualWidth > 0 && control.ActualHeight > 0,
+            name + " is unavailable.");
+        CheckMoveHit(view, control, control.ActualWidth / 2, control.ActualHeight / 2, false, name);
+    }
+
+    private static void MoveHitTargets()
+    {
+        var state = Fixture();
+        state.Settings.AutoExpand = true;
+        var overdue = state.Items.Single(item => item.Id == "overdue");
+        overdue.Progress = 63;
+        Assert(TodoRules.Expansion(state, Now) > 0, "Expected an automatically enlarged panel.");
+        var view = CreateView(new Requests(), state);
+        Layout(view, 850, 730);
+        Grid row = Row(view, overdue.Id);
+        TextBlock title = Descendants(row).OfType<TextBlock>().Single(text => text.Text == overdue.Text);
+        CheckMoveHit(view, view.Header, view.Header.ActualWidth / 2, 4, true, "Header space");
+        CheckMoveHit(view, view.TitleText, 6, 10, true, "Title");
+        CheckMoveHit(view, title, 8, title.ActualHeight / 2, true, "Task text");
+        CheckMoveHit(view, row, row.ActualWidth * 0.7, 8, true, "Space beside task text");
+        CheckMoveHit(view, row, row.ActualWidth / 2, row.ActualHeight + 3, true, "Gap between tasks");
+        CheckMoveHit(view, view.Scroll, view.Scroll.ActualWidth / 2, view.Scroll.ActualHeight - 8, true, "Empty list space");
+        CheckMoveHit(view, view.Surface, view.Surface.ActualWidth / 2, view.Surface.ActualHeight - 24, true, "Footer space");
+        CheckControlHit(view, view.MoreButton, "More menu");
+        CheckControlHit(view, view.CollapseButton, "Collapse");
+        CheckControlHit(view, view.AddButton, "Add");
+        CheckControlHit(view, view.LeftGrip, "Lower-left resize grip");
+        CheckControlHit(view, view.Grip, "Lower-right resize grip");
+        CheckControlHit(view, Descendants(row).OfType<CheckBox>().Single(), "Completion checkbox");
+        var progress = Descendants(row).OfType<Button>().Single(b => AutomationProperties.GetName(b).StartsWith("修改完成进度"));
+        CheckControlHit(view, progress, "Progress bar");
+        CheckControlHit(view, Descendants(progress).OfType<TextBlock>().Single(t => t.Text == "63%"), "Percentage");
+        Assert(!PanelController.CanStartMove(null, view.Surface) && !PanelController.CanStartMove(new Border(), view.Surface),
+            "Null and detached targets must not start a panel drag.");
+
+        var parent = new Grid();
+        foreach (Control control in new Control[] { new TextBox(), new Slider(), new ComboBox(), new ScrollBar() }) {
+            parent.Children.Add(control);
+            Assert(!PanelController.CanStartMove(control, parent), control.GetType().Name + " started a panel drag.");
+        }
+    }
+
     private static void SlimScrollbarBehavior()
     {
         TodoState state = new TodoState(); state.Settings.AutoExpand = false;
@@ -390,6 +530,8 @@ internal static class ViewTests
             "The slim scrollbar indicator is missing, too wide, or invisible.");
         Assert(Descendants(bar).OfType<RepeatButton>().Count() == 2 && track.IncreaseRepeatButton.ActualHeight > 0,
             "Transparent page areas should remain available below the initial thumb position.");
+        CheckControlHit(view, track.Thumb, "Scrollbar thumb");
+        CheckControlHit(view, track.IncreaseRepeatButton, "Scrollbar page area");
         view.Scroll.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -120) { RoutedEvent = Mouse.MouseWheelEvent });
         Layout(view, 430, 420);
         Assert(view.Scroll.VerticalOffset > 0, "Mouse-wheel events stopped scrolling the real styled viewer.");

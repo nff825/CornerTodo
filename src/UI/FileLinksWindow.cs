@@ -152,10 +152,10 @@ namespace CornerTodo
             catch (Exception error) { ShowError("未能关联文件。" + error.Message); }
         }
 
-        private void RelinkFile(string path)
+        private void RelinkFile(string path, bool folder)
         {
             try {
-                string picked = service.PickReplacement(this, path);
+                string picked = folder ? service.PickFolder(this, path) : service.PickReplacement(this, path);
                 if (picked == null) return;
                 int index = links.IndexOf(path);
                 if (index < 0) return;
@@ -213,7 +213,7 @@ namespace CornerTodo
         {
             if (String.IsNullOrEmpty(path)) return "";
             int separator = LastSeparator(path);
-            return separator < 0 ? path : path.Substring(separator + 1);
+            return separator < 0 || separator == path.Length - 1 ? path : path.Substring(separator + 1);
         }
 
         private static string DirectoryName(string path)
@@ -234,11 +234,11 @@ namespace CornerTodo
             internal readonly Border Surface;
             private readonly TextBlock name, directory;
             private readonly Button open, more;
-            private readonly MenuItem locate, relink, remove;
+            private readonly MenuItem locate, relink, relinkFolder, remove;
             private readonly string path;
 
             internal FileRow(string path, Action<string> openFile, Action<string> locateFile,
-                Action<string> relinkFile, Action<string> removeFile)
+                Action<string, bool> relinkFile, Action<string> removeFile)
             {
                 this.path = path;
                 var grid = new Grid { Margin = new Thickness(0, 10, 0, 10) };
@@ -257,9 +257,10 @@ namespace CornerTodo
                     Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
                 var menu = new ContextMenu { PlacementTarget = more, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
                 locate = new MenuItem { Header = "打开所在文件夹" }; locate.Click += delegate { locateFile(path); };
-                relink = new MenuItem { Header = "重新关联…" }; relink.Click += delegate { relinkFile(path); };
+                relink = new MenuItem { Header = "重新关联文件…" }; relink.Click += delegate { relinkFile(path, false); };
+                relinkFolder = new MenuItem { Header = "重新关联文件夹…" }; relinkFolder.Click += delegate { relinkFile(path, true); };
                 remove = new MenuItem { Header = "移除关联" }; remove.Click += delegate { removeFile(path); };
-                menu.Items.Add(locate); menu.Items.Add(relink); menu.Items.Add(new Separator()); menu.Items.Add(remove);
+                menu.Items.Add(locate); menu.Items.Add(relink); menu.Items.Add(relinkFolder); menu.Items.Add(new Separator()); menu.Items.Add(remove);
                 more.ContextMenu = menu; more.Click += delegate { menu.IsOpen = true; };
                 Grid.SetColumn(more, 2); grid.Children.Add(more);
                 Surface = new Border { Child = grid, BorderThickness = new Thickness(0, 0, 0, 1) };
@@ -279,6 +280,7 @@ namespace CornerTodo
                 AutomationProperties.SetAutomationId(more, "FileLinkMore_" + suffix);
                 AutomationProperties.SetAutomationId(locate, "FileLinkLocate_" + suffix);
                 AutomationProperties.SetAutomationId(relink, "FileLinkRelink_" + suffix);
+                AutomationProperties.SetAutomationId(relinkFolder, "FileLinkRelinkFolder_" + suffix);
                 AutomationProperties.SetAutomationId(remove, "FileLinkRemove_" + suffix);
                 AutomationProperties.SetName(open, "打开文件：" + FileName(path));
                 AutomationProperties.SetName(more, "文件操作：" + FileName(path));

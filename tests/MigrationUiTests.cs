@@ -36,6 +36,10 @@ internal static class MigrationUiTests
             Check(dismissed.ShowDialog() != true && dismissed.UseCurrent && dismissed.Imported == null && store.Load().Items.Count == 0,
                 "Continuing with current leaves data intact");
             var dialog = new DataImportWindow(service, service.Inspect(target), candidates);
+            dialog.SelectSource(target);
+            dialog.SelectSource(Directory.CreateDirectory(Path.Combine(root, "empty-source")).FullName);
+            Check(Buttons(dialog).Single(button => Object.Equals(button.Content, "备份并导入")).IsEnabled,
+                "An invalid manual path cleared the only good source.");
             ClickOnLoad(dialog, "备份并导入");
             Check(dialog.ShowDialog() == true && dialog.Imported != null, "Import action commits");
             window.ApplyImportedState(dialog.Imported);
@@ -59,6 +63,8 @@ internal static class MigrationUiTests
         Check(!FirstRunShowsOffer(folder, new DataLocationHistory(Path.Combine(root, "daily-history"))) &&
             service.FindDailyBackups().Count == 1, "Loading a populated store must create one daily backup without a prompt.");
         store.Save(new TodoState());
+        var known = new DataLocationHistory(Path.Combine(root, "daily-history"));
+        Check(!FirstRunShowsOffer(folder, known), "A deliberately empty document must not trigger backup recovery.");
         var history = service.FindDailyBackups();
         var cancel = new DataImportWindow(service, service.Inspect(folder), history, true);
         ClickOnLoad(cancel, "取消");
@@ -66,6 +72,14 @@ internal static class MigrationUiTests
         var restore = new DataImportWindow(service, service.Inspect(folder), history, true);
         ClickOnLoad(restore, "备份并恢复");
         Check(restore.ShowDialog() == true && store.Load().Items.Count == 1, "Restore a selected date");
+        File.Move(store.DataFilePath, Path.Combine(folder, "missing-main"));
+        if (File.Exists(store.DataFilePath + ".bak")) File.Move(store.DataFilePath + ".bak", Path.Combine(folder, "missing-backup"));
+        Check(FirstRunShowsOffer(folder, known, "恢复历史备份"), "An acknowledged directory with only daily backups needs recovery.");
+        Check(FirstRunShowsOffer(folder, null, "恢复历史备份"), "Local snapshots are available even with discovery disabled.");
+        Check(!File.Exists(store.DataFilePath), "Closing recovery created a new empty document.");
+        var missing = new DataImportWindow(service, service.Inspect(folder), service.FindDailyBackups(), true);
+        ClickOnLoad(missing, "备份并恢复");
+        Check(missing.ShowDialog() == true && store.Load().Items.Single().Id == "import-ui-item", "Restore when both documents are missing");
     }
 
     private static void CheckRecovery(string root, string source)
@@ -105,6 +119,11 @@ internal static class MigrationUiTests
         Directory.CreateDirectory(copy);
         File.Copy(Path.Combine(source, "todos.json"), Path.Combine(copy, "todos.json"));
         Check(!FirstRunShowsOffer(copy, recent), "An identical data copy needs no import prompt");
+        Check(recent.RecentDirectory() == copy, "The new working copy should be remembered");
+        Check(!FirstRunShowsOffer(source, recent) && recent.RecentDirectory() == source,
+            "Returning to a known, populated folder should refresh its location without another prompt");
+        Check(FirstRunShowsOffer(Path.Combine(root, "third"), recent) && recent.RecentDirectory() == source,
+            "A third folder should find the last working directory and keep it after dismissal");
 
         var emptyHistory = new DataLocationHistory(Path.Combine(root, "empty-history"));
         emptyHistory.Record(Path.Combine(root, "removed-old-location"), true);
@@ -114,7 +133,7 @@ internal static class MigrationUiTests
         Check(!File.Exists(Path.Combine(root, "empty", "todos.json")), "Unchanged initial geometry wrote an empty data file.");
     }
 
-    private static bool FirstRunShowsOffer(string target, DataLocationHistory history)
+    private static bool FirstRunShowsOffer(string target, DataLocationHistory history, string expectedTitle = null)
     {
         var store = new TodoStore(target);
         var window = new MainWindow(store, new TodoSession(store, store.Load(), false), true, false,
@@ -123,7 +142,7 @@ internal static class MigrationUiTests
         bool sawDialog = false;
         timer.Tick += delegate {
             var dialog = Application.Current.Windows.OfType<DataImportWindow>().FirstOrDefault(item => item.IsVisible);
-            if (dialog != null) { sawDialog = true; dialog.Close(); }
+            if (dialog != null) { sawDialog = expectedTitle == null || dialog.Title == expectedTitle; dialog.Close(); }
         };
         try {
             timer.Start();

@@ -17,7 +17,7 @@ internal static class GrowthLayoutTests
             Run("Growth is monotonic and always fits within the work area", MonotonicGrowth);
             Run("Equivalent physical work areas have the same cap at different DPI scales", DpiLimits);
             Run("All four corner anchors produce positive visible bounds", FourCorners);
-            Run("Left and bottom constraints shrink dimensions before moving the anchor", ShrinkBeforeMoving);
+            Run("Left and bottom constraints preserve the baseline before limiting growth", FitBaseline);
             Run("Anchors outside the work area clamp to the nearest usable edge", OutsideAnchors);
             Run("Baseline dimensions obey both minimum and maximum bounds", BaselineBounds);
             Run("Collapsed panels keep baseline width and 88-DIP height", Collapsed);
@@ -116,26 +116,31 @@ internal static class GrowthLayoutTests
         Near(area.Right - 8, topRight.Right, "Top-right right edge");
         Near(area.Top + 8, topRight.Top, "Top-right top edge");
         PanelBounds topLeft = GrowthLayout.Target(area, area.Left, area.Top, 430, 475, 1, false);
-        Near(1, topLeft.Width, "Top-left width");
-        Near(area.Left + 9, topLeft.Right, "Top-left minimally moved right anchor");
+        Near(430, topLeft.Width, "Top-left width");
+        Near(area.Left + 438, topLeft.Right, "Top-left minimally moved right anchor");
         PanelBounds bottomRight = GrowthLayout.Target(area, area.Right, area.Bottom, 430, 475, 1, false);
-        Near(1, bottomRight.Height, "Bottom-right height");
-        Near(area.Bottom - 9, bottomRight.Top, "Bottom-right minimally moved top anchor");
+        Near(475, bottomRight.Height, "Bottom-right height");
+        Near(area.Bottom - 483, bottomRight.Top, "Bottom-right minimally moved top anchor");
         PanelBounds bottomLeft = GrowthLayout.Target(area, area.Left, area.Bottom, 430, 475, 1, false);
-        Near(1, bottomLeft.Width, "Bottom-left width");
-        Near(1, bottomLeft.Height, "Bottom-left height");
+        Near(430, bottomLeft.Width, "Bottom-left width");
+        Near(475, bottomLeft.Height, "Bottom-left height");
         foreach (PanelBounds result in new[] { topRight, topLeft, bottomRight, bottomLeft })
             Inside(result, area, 8, 8);
     }
 
-    private static void ShrinkBeforeMoving()
+    private static void FitBaseline()
     {
         PanelBounds result = GrowthLayout.Target(ReferenceArea, 32, 1490, 430, 475, 1, false);
-        Near(32, result.Right, "A valid right anchor should not move");
-        Near(1490, result.Top, "A valid top anchor should not move");
-        Near(24, result.Width, "Available leftward space");
-        Near(30, result.Height, "Available downward space");
+        Near(438, result.Right, "Keep the saved width visible");
+        Near(1045, result.Top, "Keep the saved height visible");
+        Near(430, result.Width, "Baseline width");
+        Near(475, result.Height, "Baseline height");
         Inside(result, ReferenceArea, 8, 8);
+        PanelBounds partial = GrowthLayout.Target(ReferenceArea, 600, 900, 430, 475, 1, false);
+        Near(600, partial.Right, "Valid right anchor");
+        Near(900, partial.Top, "Valid top anchor");
+        Near(592, partial.Width, "Constrained extra width");
+        Near(620, partial.Height, "Constrained extra height");
     }
 
     private static void OutsideAnchors()
@@ -146,8 +151,8 @@ internal static class GrowthLayoutTests
         Near(1280, farOutside.Width, "Unrestricted width after anchor clamp");
         Near(1100, farOutside.Height, "Unrestricted height after anchor clamp");
         PanelBounds opposite = GrowthLayout.Target(ReferenceArea, -99999, 99999, 430, 475, 1, false);
-        Near(9, opposite.Right, "Left outside anchor");
-        Near(1519, opposite.Top, "Bottom outside anchor");
+        Near(438, opposite.Right, "Left outside anchor");
+        Near(1045, opposite.Top, "Bottom outside anchor");
         Inside(opposite, ReferenceArea, 8, 8);
     }
 
@@ -173,8 +178,15 @@ internal static class GrowthLayoutTests
         Near(2536, end.Right, "Collapsed right anchor");
         Near(18, end.Top, "Collapsed top anchor");
         PanelBounds limited = GrowthLayout.Target(ReferenceArea, 32, 1490, 430, 475, 1, true);
-        Near(24, limited.Width, "Collapsed width limited by the left edge");
-        Near(30, limited.Height, "Collapsed height limited by the bottom edge");
+        Near(430, limited.Width, "Collapsed width stays usable near the left edge");
+        Near(88, limited.Height, "Collapsed height stays usable near the bottom edge");
+        PanelBounds area = new PanelBounds(0, 0, 1920, 1080);
+        Near(984, GrowthLayout.Target(area, 1800, 984, 430, 475, 0, true).Top, "Folded at bottom");
+        foreach (int y in new[] { 984, 1200 }) {
+            var open = GrowthLayout.Target(area, 1800, y, 430, 475, 0, false);
+            Near(597, open.Top, "Bring the list back into view");
+            Near(475, open.Height, "Restore the saved height");
+        }
     }
 
     private static void SmallAreas()

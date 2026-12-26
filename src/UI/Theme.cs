@@ -66,6 +66,42 @@ namespace CornerTodo
 </Grid>
 </ControlTemplate></Setter.Value></Setter></Style>");
         }
+        public static ControlTemplate ProgressSlider()
+        {
+            return (ControlTemplate)XamlReader.Parse(@"<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+                xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='Slider'>
+              <Grid Height='25' Background='Transparent'>
+                <Border Height='4' CornerRadius='2' Margin='6,0' Background='#CEE3E9'/>
+                <Track x:Name='PART_Track' VerticalAlignment='Center' Height='20'>
+                  <Track.DecreaseRepeatButton>
+                    <RepeatButton Command='Slider.DecreaseLarge' Focusable='False'>
+                      <RepeatButton.Template><ControlTemplate TargetType='RepeatButton'>
+                        <Border Background='#178889' Height='4' Margin='6,0,-9,0' CornerRadius='2'/>
+                      </ControlTemplate></RepeatButton.Template>
+                    </RepeatButton>
+                  </Track.DecreaseRepeatButton>
+                  <Track.Thumb>
+                    <Thumb Width='18' Cursor='Hand'>
+                      <Thumb.Template><ControlTemplate TargetType='Thumb'>
+                        <Ellipse Height='16' Width='16' Stroke='#178889' StrokeThickness='3' Fill='White'/>
+                      </ControlTemplate></Thumb.Template>
+                    </Thumb>
+                  </Track.Thumb>
+                  <Track.IncreaseRepeatButton>
+                    <RepeatButton Command='Slider.IncreaseLarge' Focusable='False'>
+                      <RepeatButton.Template><ControlTemplate TargetType='RepeatButton'>
+                        <Border Background='Transparent'/>
+                      </ControlTemplate></RepeatButton.Template>
+                    </RepeatButton>
+                  </Track.IncreaseRepeatButton>
+                </Track>
+              </Grid>
+              <ControlTemplate.Triggers>
+                <Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='0.6'/></Trigger>
+              </ControlTemplate.Triggers>
+            </ControlTemplate>");
+        }
+
         public static Style FlatButton()
         {
             return (Style)XamlReader.Parse(@"<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Button'>
@@ -186,8 +222,8 @@ namespace CornerTodo
                 <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='Circle' Property='StrokeThickness' Value='2'/></Trigger>
                 <Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='Circle' Property='StrokeThickness' Value='2.5'/></Trigger></ControlTemplate.Triggers>
               </ControlTemplate></Setter.Value></Setter></Style>");
-            ResizeTemplate = (ControlTemplate)XamlReader.Parse(@"<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Thumb'><Grid Background='Transparent'><Path Data='M 10,17 L 17,10 M 14,17 L 17,14' Stroke='" + outline + @"' StrokeThickness='1.2' Opacity='0.75'/></Grid></ControlTemplate>");
-            LeftResizeTemplate = (ControlTemplate)XamlReader.Parse(@"<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Thumb'><Grid Background='Transparent'><Path Data='M 3,10 L 10,17 M 3,14 L 6,17' Stroke='" + outline + @"' StrokeThickness='1.4'/></Grid></ControlTemplate>");
+            ResizeTemplate = (ControlTemplate)XamlReader.Parse(@"<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Thumb'><Grid Background='#01000000'><Path Data='M 10,17 L 17,10 M 14,17 L 17,14' Stroke='" + outline + @"' StrokeThickness='1.2' Opacity='0.75'/></Grid></ControlTemplate>");
+            LeftResizeTemplate = (ControlTemplate)XamlReader.Parse(@"<ControlTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' TargetType='Thumb'><Grid Background='#01000000'><Path Data='M 3,10 L 10,17 M 3,14 L 6,17' Stroke='" + outline + @"' StrokeThickness='1.4'/></Grid></ControlTemplate>");
         }
 
         private Style PanelButton(Brush background, Brush border, Brush hover, Brush pressed)

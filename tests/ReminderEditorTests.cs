@@ -22,12 +22,14 @@ internal static class ReminderEditorTests
         checks = 0;
         DefaultsAndAvailability();
         DurationSelectionAndPreview();
+        CompletedReminderPreview();
         ValidationRetainsDraft();
         ClearingScheduleAndReminder();
         FailedSaveAndRetry();
         RecurringDraftsAndOriginalIsolation();
         SmallLayouts();
         ListIndicators();
+        PlannedStartHover();
         RenderExamples(imageDirectory ?? Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "..", "reminder-editor-qa")));
         Console.WriteLine("PASS: " + checks + " reminder editor/list assertions; all windows unshown, no native notifications or personal data.");
     }
@@ -87,6 +89,26 @@ internal static class ReminderEditorTests
             Assert(host.Find<TextBlock>("提醒时间预览").Text.Contains("11月19日 14:30"), "The approved 17:00 minus 1d2h30m example is wrong.");
             ComboBox minute = host.Find<ComboBox>("提醒提前分钟数"); minute.SelectedItem = "00";
             Assert(host.Find<TextBlock>("提醒时间预览").Text.Contains("11月19日 15:00"), "Point-selecting a new minute did not refresh the summary.");
+        });
+    }
+
+    private static void CompletedReminderPreview()
+    {
+        TodoItem item = Fixture();
+        item.IsCompleted = true; item.CompletedAt = DateTime.Now;
+        item.DueDate = DateTime.Today.AddDays(2).AddHours(17);
+        WithEditor(item, null, delegate(TaskEditor editor, Host host) {
+            host.Find<CheckBox>("提醒我").IsChecked = true;
+            SetParts(host, "0", "0", "15"); host.Layout();
+            TextBlock summary = host.Find<TextBlock>("提醒时间预览");
+            Assert(summary.Text.Contains("任务已完成") && summary.Text.Contains("恢复为未完成") &&
+                summary.Text.Contains("16:45") && !summary.Text.Contains("将于"), "A completed task promised a future notification.");
+            SetParts(host, "5", "0", "0"); host.Layout();
+            Assert(summary.Text.Contains("已过") && !summary.Text.Contains("恢复为未完成"), "A past reminder offered an impossible restoration.");
+            SetParts(host, "0", "0", "15"); host.Layout();
+            Save(host, editor);
+            Assert(editor.Result != null && editor.Result.ReminderEnabled && editor.Result.ReminderMinutesBefore == 15,
+                "Describing a suppressed reminder must not discard the saved schedule.");
         });
     }
 
@@ -186,7 +208,7 @@ internal static class ReminderEditorTests
                 using (var host = new Host(editor)) {
                     host.Find<CheckBox>("提醒我").IsChecked = true;
                     host.Find<CheckBox>("重复任务").IsChecked = true;
-                    host.Find<ComboBox>("重复方式").SelectedIndex = 1;
+                    host.Find<RadioButton>("重复方式：按周").IsChecked = true;
                     host.Find<Expander>("展开或收起备注").IsExpanded = true; host.Layout();
                     Assert(editor.Height <= height && host.Fits(host.Find<Button>("保存待办")), "Expanded reminders pushed Save below a small available window.");
                     host.Find<StackPanel>("提醒提前时长设置").BringIntoView(); host.Layout();
@@ -212,6 +234,28 @@ internal static class ReminderEditorTests
         Assert(!Descendants(view.List, new HashSet<DependencyObject>()).OfType<Button>().Any(button => Object.Equals(button.Tag, "reminder")), "Completed tasks retained a pending-reminder bell.");
         item.IsCompleted = false; item.HasDeadline = false; item.HasTime = false; view.Render(state, DateTime.Now, false, null);
         Assert(!Descendants(view.List, new HashSet<DependencyObject>()).OfType<Button>().Any(button => Object.Equals(button.Tag, "reminder")), "A missing deadline produced a false reminder indicator.");
+    }
+
+    private static void PlannedStartHover()
+    {
+        DateTime start = new DateTime(2027, 1, 4, 9, 0, 0);
+        foreach (bool scheduled in new[] { true, false }) {
+            var item = Fixture(); item.PlannedStart = start; item.HasStartTime = true;
+            item.HasDeadline = item.HasTime = scheduled; item.DueDate = scheduled ? start.AddDays(2) : DateTime.MinValue;
+            var state = new TodoState(); state.Items.Add(item);
+            var view = new TodoPanelView(new TodoViewActions());
+            view.Render(state, new DateTime(2026, 12, 26), false, null);
+            Grid row = view.List.Children.OfType<Grid>().Single(grid => Object.Equals(grid.Tag, item.Id));
+            var tip = (ToolTip)row.ToolTip;
+            TextBlock date = Descendants(row, new HashSet<DependencyObject>()).OfType<TextBlock>().Single(t => Object.Equals(t.Tag, "deadline"));
+            Assert(Convert.ToString(tip.Content).Contains("2027年1月4日 09:00 开始（未开始）") &&
+                date.Text.Contains("2027年1月4日 09:00 开始（未开始）"), "The hover text lost a future year or start status.");
+            view.UpdateTimes(start.AddMinutes(-1));
+            Assert(Convert.ToString(tip.Content).Contains("1月4日 09:00 开始（未开始）") &&
+                !Convert.ToString(tip.Content).Contains("2027年1月4日"), "The start year did not refresh at New Year.");
+            view.UpdateTimes(start);
+            Assert(!Convert.ToString(tip.Content).Contains("未开始") && !date.Text.Contains("未开始"), "The start status was stale after the planned start.");
+        }
     }
 
     private static void RenderExamples(string directory)

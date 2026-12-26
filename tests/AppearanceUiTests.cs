@@ -46,6 +46,7 @@ internal static class AppearanceUiTests
             ValidateBackgroundOnlyTransparency();
             ValidateAttentionTheme();
             ValidateTextScaleRendering();
+            ValidatePanelTitleLayout();
             ValidatePreviewSaveAndFailure();
             ValidateEditorInteractions();
             ValidateTextScaleEditor();
@@ -317,6 +318,91 @@ internal static class AppearanceUiTests
         Report.AppendLine("Dark attention view: urgent/overdue typography, opaque text, status labels and normal selected colors are preserved.");
     }
 
+    private static void ValidatePanelTitleLayout()
+    {
+        DateTime now = new DateTime(2027, 2, 3, 9, 0, 0);
+        TodoState state = new TodoState();
+        state.Settings.AutoExpand = false;
+        state.Items.Add(new TodoItem { Text = "整理项目资料", CreatedAt = now.AddDays(-1),
+            DueDate = now.Date.AddDays(1).AddHours(11), HasTime = true });
+        state.Items.Add(new TodoItem { Text = "提交值班安排", CreatedAt = now.AddDays(-1),
+            DueDate = now.Date.AddDays(2).AddHours(9), HasTime = true });
+        MainWindow window = new MainWindow(new TodoStore(Path.Combine(isolatedRoot, "title-layout")), state, true, true);
+        try
+        {
+            TodoPanelView panel = window.Panel;
+            panel.Render(state, now, false, null);
+            RenderWindow(window, "panel-title-visible.png", true);
+            Assert(panel.TitleText.Visibility == Visibility.Visible, "New panels must display the title by default.");
+            double titleTop = panel.TitleText.TranslatePoint(new Point(), panel.Root).Y;
+            double listTop = panel.Scroll.TranslatePoint(new Point(), panel.Root).Y;
+            double toolbarTop = panel.ToolbarSurface.TranslatePoint(new Point(), panel.Root).Y;
+            double footerTop = panel.AddButton.TranslatePoint(new Point(), panel.Root).Y;
+            state.Settings.Appearance.ShowPanelTitle = false;
+            panel.Render(state, now, false, null);
+            RenderWindow(window, "panel-title-hidden.png", true);
+            Assert(panel.TitleText.Visibility == Visibility.Collapsed && panel.Scroll.TranslatePoint(new Point(), panel.Root).Y < listTop - 20,
+                "Hiding the title must reclaim its row for the list.");
+            Near(titleTop, panel.DateText.TranslatePoint(new Point(), panel.Root).Y, "The date must move to the old title position");
+            Near(toolbarTop, panel.ToolbarSurface.TranslatePoint(new Point(), panel.Root).Y, "Hiding the title moved the toolbar");
+            Near(footerTop, panel.AddButton.TranslatePoint(new Point(), panel.Root).Y, "Hiding the title moved the footer");
+            Assert(panel.DateText.Text.Contains("星期三") && panel.AttentionText.Text.Contains("6小时内") &&
+                panel.AttentionText.Visibility == Visibility.Visible && panel.MoreButton.IsEnabled && panel.CollapseButton.IsEnabled,
+                "Hiding the title must keep the date, statistics and both header actions.");
+            HitTestResult hit = VisualTreeHelper.HitTest(panel.Header, new Point(panel.Header.ActualWidth / 2, 3));
+            Assert(hit != null && !Ancestors(hit.VisualHit).OfType<ButtonBase>().Any(),
+                "The header must retain a draggable hit area outside the buttons.");
+
+            state.Settings.Collapsed = true;
+            panel.Render(state, now, false, null);
+            Assert(panel.Scroll.Visibility == Visibility.Collapsed && panel.TitleText.Visibility == Visibility.Collapsed &&
+                panel.DateText.Text.Contains("6小时内") && AutomationProperties.GetName(panel.CollapseButton) == "展开面板",
+                "Manual collapse must keep its summary and expand action with the title hidden.");
+            panel.SetEdgeHidden(true);
+            Assert(panel.Surface.Child == panel.EdgeButton && panel.EdgeButton.IsEnabled, "Hiding the title removed the edge handle.");
+            panel.SetEdgeHidden(false);
+            state.Settings.Collapsed = false;
+            panel.Render(state, now, false, null);
+            Assert(panel.Surface.Child == panel.Root && panel.TitleText.Visibility == Visibility.Collapsed &&
+                panel.Scroll.Visibility == Visibility.Visible, "Re-expanding the panel restored the wrong title preference.");
+
+            var compact = AppearanceSettings.CreateLight();
+            compact.ShowTodayDate = false;
+            compact.UrgencySummaryMode = HeaderSummaryMode.WhenUrgent;
+            panel.Render(state, now, false, compact);
+            RenderWindow(window, "compact-header.png", true);
+            Assert(panel.TitleText.Visibility == Visibility.Visible && panel.DateText.Visibility == Visibility.Collapsed &&
+                panel.AttentionText.Visibility == Visibility.Collapsed && panel.Scroll.TranslatePoint(new Point(), panel.Root).Y < listTop - 20,
+                "The list must reclaim both hidden header rows.");
+            Assert(Descendants(panel.List).OfType<TextBlock>().Any(label => label.Text.Contains("11:00") && label.Visibility == Visibility.Visible),
+                "The compact header hid an individual task deadline.");
+            var deadline = state.Items[0].DueDate;
+            panel.UpdateHeader(state, deadline.AddHours(-6), false, compact);
+            Assert(panel.AttentionText.Visibility == Visibility.Visible && panel.AttentionText.Text == "6小时内 1 项" &&
+                panel.DateText.Visibility == Visibility.Collapsed, "Clock refresh lost compact preview or missed six-hour transition.");
+            panel.UpdateHeader(state, deadline.AddMinutes(1), false, compact);
+            Assert(panel.AttentionText.Text == "逾期 1 项", "Conditional summary must switch to overdue and omit empty counts.");
+            state.Items[0].IsCompleted = true;
+            panel.UpdateHeader(state, deadline.AddMinutes(1), false, compact);
+            Assert(panel.AttentionText.Visibility == Visibility.Collapsed, "Completing the urgent task left an empty statistics row.");
+            compact.ShowPanelTitle = false;
+            compact.UrgencySummaryMode = HeaderSummaryMode.Hidden;
+            state.Settings.Collapsed = true;
+            panel.Render(state, deadline, false, compact);
+            RenderWindow(window, null, true);
+            Assert(panel.TitleText.Visibility == Visibility.Collapsed && panel.DateText.Visibility == Visibility.Collapsed &&
+                panel.AttentionText.Visibility == Visibility.Collapsed && panel.MoreButton.ActualWidth > 0 &&
+                panel.CollapseButton.ActualHeight > 0 && panel.Header.ActualHeight > 0,
+                "Hiding all information while collapsed must retain accessible header controls and a drag surface.");
+            compact.ShowTodayDate = true;
+            panel.UpdateHeader(state, deadline, false, compact);
+            Assert(panel.DateText.Visibility == Visibility.Visible && panel.DateText.Text.Contains("星期") &&
+                !panel.DateText.Text.Contains("逾期"), "Collapsed hidden summary leaked through the visible date.");
+        }
+        finally { window.Close(); }
+        Report.AppendLine("Panel title: expanded, collapsed and edge layouts; date moves up, toolbar and footer anchors stay fixed, header retains a hit area.");
+    }
+
     private static void ValidatePreviewSaveAndFailure()
     {
         TodoState initial = Scenario();
@@ -331,6 +417,10 @@ internal static class AppearanceUiTests
             AppearanceSettings committed = window.CurrentState.Settings.Appearance.Clone();
             AppearanceSettings draft = AppearanceSettings.CreateDark();
             draft.TextScale = 1.25;
+            draft.ShowPanelTitle = false;
+            draft.ShowTodayDate = false;
+            draft.UrgencySummaryMode = HeaderSummaryMode.Hidden;
+            AppearanceSettings expectedDraft = draft.Clone();
             Preview(window, draft);
             CheckPanel(window, draft);
             CheckTaskTextScale(window, 1.25);
@@ -339,9 +429,10 @@ internal static class AppearanceUiTests
             Assert(StateWithoutAppearance(window.CurrentState) == unchanged, "Preview changed a task, deadline or baseline setting.");
             draft.BackgroundColor = "#112233";
             draft.TextScale = 1.5;
+            draft.ShowPanelTitle = true;
             Assert(window.CurrentState.Settings.Appearance.Matches(committed), "The draft aliases committed settings.");
             Invoke(window, "Render");
-            CheckPanel(window, AppearanceSettings.CreateDark());
+            CheckPanel(window, expectedDraft);
             CheckTaskTextScale(window, 1.25);
 
             // Exercise the same restoration entry point used by the editor's finally path.
@@ -353,6 +444,9 @@ internal static class AppearanceUiTests
             AppearanceSettings selected = AppearanceSettings.CreateDark();
             selected.BackgroundTransparency = 37;
             selected.TextScale = 1.3;
+            selected.ShowPanelTitle = false;
+            selected.ShowTodayDate = false;
+            selected.UrgencySummaryMode = HeaderSummaryMode.Hidden;
             Assert(Save(window, selected), "Saving a valid appearance failed.");
             Assert(window.CurrentState.Settings.Appearance.Matches(selected), "Successful save did not commit the selected appearance.");
             Assert(store.Load().Settings.Appearance.Matches(selected), "Appearance did not survive loading from disk.");
@@ -394,6 +488,7 @@ internal static class AppearanceUiTests
             Assert(!Object.ReferenceEquals(clone.Settings.Appearance, window.CurrentState.Settings.Appearance), "A current-state snapshot shares appearance settings.");
             clone.Settings.Appearance.BackgroundColor = "#010203";
             clone.Settings.Appearance.TextScale = 1.5;
+            clone.Settings.Appearance.ShowPanelTitle = true;
             clone.Settings.Width = 1;
             clone.Items[0].Text = "snapshot-only edit";
             clone.Items.Clear();
@@ -494,15 +589,36 @@ internal static class AppearanceUiTests
             RenderWindow(editor, "editor-light.png", false);
             AppearanceSettings clone = editor.CurrentAppearance; clone.BackgroundColor = "#010203";
             Assert(editor.CurrentAppearance.Matches(original), "Editor CurrentAppearance exposes mutable internal state.");
+            CheckBox titleToggle = Find<CheckBox>(editor, "显示「待办清单」标题");
+            CheckBox dateToggle = Find<CheckBox>(editor, "显示今天日期与星期");
+            RadioButton conditional = Find<RadioButton>(editor, "紧急统计：仅有逾期或临期时显示");
+            dateToggle.IsChecked = false;
+            conditional.IsChecked = true;
+            Assert(!previews.Last().ShowTodayDate && previews.Last().UrgencySummaryMode == HeaderSummaryMode.WhenUrgent,
+                "Changing date visibility and conditional statistics must preview immediately.");
+            RenderWindow(editor, "header-options.png", false);
+            Assert(titleToggle.IsChecked == true, "Default appearance checkbox must show the panel title.");
+            titleToggle.IsChecked = false;
+            Assert(!editor.CurrentAppearance.ShowPanelTitle && !previews.Last().ShowPanelTitle, "Title checkbox did not preview instantly.");
+            RenderWindow(editor, "editor-panel-title.png", false);
             Click(Find<Button>(editor, "预设：清晰深色"), false);
-            Assert(editor.CurrentAppearance.Matches(AppearanceSettings.CreateDark()), "Dark preset button did not select the dark appearance.");
+            AppearanceSettings darkWithoutTitle = AppearanceSettings.CreateDark(); darkWithoutTitle.ShowPanelTitle = false;
+            darkWithoutTitle.ShowTodayDate = false;
+            darkWithoutTitle.UrgencySummaryMode = HeaderSummaryMode.WhenUrgent;
+            Assert(editor.CurrentAppearance.Matches(darkWithoutTitle) && Find<Button>(editor, "预设：清晰深色").BorderThickness.Left == 2,
+                "Changing a color preset must preserve the hidden title and indicate the selected preset.");
+            titleToggle.IsChecked = true;
+            dateToggle.IsChecked = true;
+            Find<RadioButton>(editor, "紧急统计：始终显示").IsChecked = true;
             Click(Find<Button>(editor, "预设：原版通透"), false);
             Assert(editor.CurrentAppearance.Matches(AppearanceSettings.CreateOriginal()), "Original preset button did not restore original values.");
             Click(Find<Button>(editor, "预设：清晰浅色"), false);
             Assert(editor.CurrentAppearance.Matches(AppearanceSettings.CreateLight()), "Light preset button did not select the light appearance.");
             editor.SelectPreset("dark");
+            titleToggle.IsChecked = false;
             Click(Find<Button>(editor, "恢复默认"), false);
-            Assert(editor.CurrentAppearance.Matches(AppearanceSettings.CreateLight()), "Reset button did not restore the light default.");
+            Assert(editor.CurrentAppearance.Matches(AppearanceSettings.CreateLight()) && titleToggle.IsChecked == true,
+                "Reset button did not restore the light default and visible title.");
             Slider transparency = Find<Slider>(editor, "背景透明度");
             transparency.Value = 63;
             Near(63, editor.CurrentAppearance.BackgroundTransparency, "Transparency slider callback");
@@ -559,6 +675,7 @@ internal static class AppearanceUiTests
         {
             RenderWindow(cancelled, null, false);
             cancelled.SelectPreset("dark");
+            Find<CheckBox>(cancelled, "显示「待办清单」标题").IsChecked = false;
             Find<Slider>(cancelled, "文字大小").Value = 125;
             Click(Find<Button>(cancelled, "取消外观设置"), true);
             Assert(cancelSaves == 0, "Cancel invoked the save callback.");
@@ -674,6 +791,13 @@ internal static class AppearanceUiTests
         TextBlock pending = texts.Single(t => t.Text == "向李老师汇报研究进展");
         CheckTextColor(pending, expected.PrimaryTextColor, "Primary task color");
         CheckTextColor(texts.Single(t => t.Text == "待办清单"), expected.PrimaryTextColor, "Title color");
+        Assert(window.Panel.TitleText.Visibility == (expected.ShowPanelTitle ? Visibility.Visible : Visibility.Collapsed),
+            "Title visibility differs from the active appearance.");
+        Assert(window.Panel.DateText.Visibility == (expected.ShowTodayDate ? Visibility.Visible : Visibility.Collapsed),
+            "Today date visibility differs from the active appearance.");
+        if (expected.UrgencySummaryMode != HeaderSummaryMode.WhenUrgent)
+            Assert(window.Panel.AttentionText.Visibility == (expected.UrgencySummaryMode == HeaderSummaryMode.Hidden ? Visibility.Collapsed : Visibility.Visible),
+                "Urgency visibility differs from the active appearance.");
         CheckTextColor(window.Panel.DateText, expected.SecondaryTextColor, "Secondary date color");
         Near(1, pending.Opacity, "Pending text opacity");
         foreach (UIElement ancestor in Ancestors(pending).OfType<UIElement>())

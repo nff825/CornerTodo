@@ -58,6 +58,7 @@ namespace CornerTodo
             title.FontWeight = FontWeights.SemiBold; body.Children.Add(title);
             body.Children.Add(Theme.Text(current.IsDamaged
                 ? "主文件和上次备份都没有可用数据。原文件已保留，恢复前暂停保存。关闭窗口后可从“⋯ → 导入旧数据”继续。"
+                : history && !current.Exists && candidates.Count > 0 ? "当前目录缺少待办存档，但找到了历史备份。请选择日期并核对内容，取消后仍可从“⋯ → 恢复历史备份”找回。"
                 : history ? "每天首次有待办数据时备份一次，保留最近 7 个有备份的日期。请选择要恢复的日期。"
                 : "请选择这份 CornerTodo 要使用的数据。", 14, Theme.Muted));
             body.Children.Add(locations);
@@ -126,6 +127,7 @@ namespace CornerTodo
                 : "将先备份无法读取的原文件，再恢复所选目录中的 " + selected.TaskCount + " 条待办及设置，来源保持不变。")
                 : history && selected == null ? "如需从其他目录找回待办，请使用“⋯ → 导入旧数据”。"
                 : daily && !import.IsEnabled ? "所选备份与当前数据相同，无需恢复。"
+                : daily && !current.Exists ? "确认后将恢复所选日期的待办和设置，原备份会保留。"
                 : daily ? "恢复会先备份当前清单，再用所选日期的待办和设置替换当前内容。两份清单不会合并。"
                 : selected == null ? "可选择旧版的 Data 文件夹，也可从导入前备份恢复。"
                 : current.Exists ? "导入会先备份当前待办与设置，再复制所选目录的数据。导入后显示 " + selected.TaskCount +
@@ -136,8 +138,15 @@ namespace CornerTodo
         private void ChooseSource()
         {
             try {
-                string path = WindowsFileLinkService.ChooseFolder(this, current.IsDamaged ? current.DirectoryPath : null,
-                    "选择旧版 Data 文件夹，或导入备份中的 BeforeImport、Source 文件夹。");
+                SelectSource(WindowsFileLinkService.ChooseFolder(this, current.IsDamaged ? current.DirectoryPath : null,
+                    "选择旧版 Data 文件夹，或导入备份中的 BeforeImport、Source 文件夹。"));
+            }
+            catch (Exception ex) { error.Text = ex.Message; }
+        }
+
+        internal void SelectSource(string path)
+        {
+            try {
                 if (String.IsNullOrEmpty(path)) return;
                 var info = service.Inspect(path);
                 if (String.Equals(info.DirectoryPath, current.DirectoryPath, StringComparison.OrdinalIgnoreCase))
@@ -149,8 +158,6 @@ namespace CornerTodo
                 locations.Items.Add(info); locations.SelectedItem = info;
             }
             catch (Exception ex) {
-                locations.SelectedIndex = -1;
-                UpdateSelection();
                 error.Text = ex.Message;
             }
         }

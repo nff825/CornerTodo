@@ -25,6 +25,7 @@ internal static class FileLinkEditorTests
         EmptyDefaultsAndExistingReferences();
         MultipleSelectionDeduplicationAndRemoval();
         PickerCancellationAndErrorsKeepInput();
+        DropFilesAndFolders();
         SaveFailureRetryAndCancel();
         RecurringAndCompletedDrafts();
         SmallLayoutAndRendering(imageDirectory ?? Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
@@ -151,6 +152,56 @@ internal static class FileLinkEditorTests
         });
     }
 
+    private static void DropFilesAndFolders()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "CornerTodo-Drop-" + Guid.NewGuid().ToString("N"));
+        string folder = Path.Combine(root, "汇报材料");
+        string file = Path.Combine(root, "数据表.csv");
+        string inside = Path.Combine(folder, "保留.txt");
+        Directory.CreateDirectory(folder);
+        try {
+            File.WriteAllText(file, "sample");
+            File.WriteAllText(inside, "inside folder");
+            var payload = new DataObject(DataFormats.FileDrop, new[] { file, folder, folder + "\\" });
+            Assert(FileLinkDrop.HasPaths(payload) && FileLinkDrop.Effect(payload, DragDropEffects.All | DragDropEffects.Link) == DragDropEffects.Link,
+                "An Explorer file drop did not prefer linking.");
+            Assert(FileLinkDrop.Effect(payload, DragDropEffects.Copy | DragDropEffects.Move) == DragDropEffects.Copy &&
+                FileLinkDrop.Effect(payload, DragDropEffects.Move) == DragDropEffects.None, "A link operation advertised moving originals.");
+            Assert(!FileLinkDrop.HasPaths(new DataObject(DataFormats.Text, file)) && !FileLinkDrop.HasPaths(null),
+                "Plain text or absent data was accepted as an Explorer drop.");
+            TodoItem original = Fixture();
+            var picker = new FakeService(); int saves = 0;
+            WithEditor(original, picker, delegate { saves++; return false; }, null, true, delegate(TaskEditor editor, Host host) {
+                var draft = Files(host);
+                draft.IsExpanded = false;
+                draft.ShowDropTarget();
+                Assert(editor.AllowDrop && draft.IsExpanded, "The editor does not accept file drops or did not reveal its drop target.");
+                Assert(draft.DropFiles(payload) && draft.FileLinks.SequenceEqual(new[] { First, file, folder }),
+                    "Dropped paths were not grouped atomically or a folder was expanded into its children.");
+                Assert(draft.DropFiles(payload) && draft.FileLinks.Count == 3, "Dropping twice duplicated a draft attachment.");
+                var invalid = new DataObject(DataFormats.FileDrop, new[] { inside, Path.Combine(root, "已移走") });
+                Assert(!draft.DropFiles(invalid) && draft.FileLinks.SequenceEqual(new[] { First, file, folder }),
+                    "A partially inaccessible batch added a valid prefix or damaged the existing draft.");
+                Click(host.Find<Button>("取消编辑待办"));
+                Assert(saves == 0 && original.FileLinks.SequenceEqual(new[] { First }), "Cancelling a file drop saved the draft.");
+            });
+            TaskDraft saved = null;
+            WithEditor(null, picker, delegate(TaskDraft value) { saved = value; return false; }, null, true, delegate(TaskEditor editor, Host host) {
+                host.Find<TextBox>("待办事项").Text = "汇报实验进展";
+                Assert(Files(host).DropFiles(payload) && saved == null, "Dropping into a new task saved too early.");
+                Click(host.Find<Button>("保存待办"));
+                Assert(saved != null && saved.FileLinks.SequenceEqual(new[] { file, folder }) && picker.Picks == 0,
+                    "Saving a new task discarded the dropped file or directory.");
+            });
+            Assert(File.ReadAllText(inside) == "inside folder" && File.ReadAllText(file) == "sample",
+                "Linking or cancelling changed the originals.");
+        }
+        finally {
+            File.Delete(inside); File.Delete(file);
+            Directory.Delete(folder); Directory.Delete(root);
+        }
+    }
+
     private static void RecurringAndCompletedDrafts()
     {
         var picker = new FakeService(); TodoItem template = Fixture(); TaskDraft captured = null;
@@ -183,6 +234,15 @@ internal static class FileLinkEditorTests
     private static void SmallLayoutAndRendering(string outputDirectory)
     {
         Directory.CreateDirectory(outputDirectory);
+        var dropped = new FakeService { Selected = new List<string> { @"D:\项目资料\实验数据.xlsx", @"D:\项目资料\汇报材料" } };
+        WithEditor(null, dropped, null, null, true, delegate(TaskEditor editor, Host host) {
+            host.Find<TextBox>("待办事项").Text = "汇报实验进展";
+            host.Find<CheckBox>("设置截止日期").IsChecked = false;
+            var files = Files(host); files.ShowDropTarget();
+            Click(host.FindId<Button>("TaskEditorAddFileLinks"));
+            host.Layout(); host.FindId<Border>("TaskEditorFileDropArea").BringIntoView();
+            host.Render(Path.Combine(outputDirectory, "editor-file-drop.png"));
+        });
         WithEditor(null, new FakeService(), null, null, true, delegate(TaskEditor editor, Host host) {
             host.Find<TextBox>("待办事项").Text = "新增待办";
             host.Render(Path.Combine(outputDirectory, "editor-file-links-default.png"));
@@ -197,7 +257,7 @@ internal static class FileLinkEditorTests
         for (int index = 0; index < 25; index++) small.FileLinks.Add(@"D:\很长的原始资料文件夹\" + new string('长', 70) + index + ".pdf");
         WithEditor(small, new FakeService(), delegate { return false; }, null, true, delegate(TaskEditor editor, Host host) {
             editor.Width = 320; editor.MaxHeight = 300; editor.Height = 300;
-            host.Find<CheckBox>("重复任务").IsChecked = true; host.Find<ComboBox>("重复方式").SelectedIndex = 1;
+            host.Find<CheckBox>("重复任务").IsChecked = true; host.Find<RadioButton>("重复方式：按周").IsChecked = true;
             host.Find<CheckBox>("提醒我").IsChecked = true; host.Layout();
             ScrollViewer body = host.Find<ScrollViewer>("待办编辑内容");
             Assert(body.ScrollableHeight > 0 && body.ViewportHeight > 0, "Many related files removed the small editor's usable scrolling body.");
@@ -245,6 +305,7 @@ internal static class FileLinkEditorTests
         internal Window LastOwner;
         public IList<string> PickFiles(Window owner) { Picks++; LastOwner = owner; if (Error != null) throw Error; return Selected; }
         public string PickReplacement(Window owner, string currentPath) { OtherCalls++; throw new InvalidOperationException("Editor must not replace files through the viewer service."); }
+        public string PickFolder(Window owner, string currentPath) { OtherCalls++; throw new InvalidOperationException("Editor must not replace links through a folder dialog."); }
         public void Open(string path) { OtherCalls++; throw new InvalidOperationException("Editor must not open files."); }
         public void Locate(string path) { OtherCalls++; throw new InvalidOperationException("Editor must not locate files."); }
     }

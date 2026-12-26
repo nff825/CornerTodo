@@ -107,6 +107,7 @@ internal sealed class TaskEditorWindow : Window
         TaskPriority priority = high.IsChecked == true ? TaskPriority.High : low.IsChecked == true ? TaskPriority.Low : TaskPriority.Normal;
         if (UseDeadline.IsChecked != true)
             return new TaskDraft { Text = text, Notes = notes, Priority = priority, IsImportant = original?.IsImportant == true,
+                PlannedStart = original?.PlannedStart, HasStartTime = original?.HasStartTime == true, Progress = original?.Progress,
                 FileLinks = FileLinkRules.Copy(original?.FileLinks),
                 HasDeadline = false, DueDate = DateTime.MinValue, HasTime = false };
         DateTime selected;
@@ -133,6 +134,7 @@ internal sealed class TaskEditorWindow : Window
             if (due.Date == local.Date && (!hasTime || (due.Hour == local.Hour && due.Minute == local.Minute))) due = original.DueDate;
         }
         return new TaskDraft { Text = text, Notes = notes, DueDate = due, HasDeadline = true, HasTime = hasTime,
+            PlannedStart = original?.PlannedStart, HasStartTime = original?.HasStartTime == true, Progress = original?.Progress,
             FileLinks = FileLinkRules.Copy(original?.FileLinks),
             Priority = priority, IsImportant = original?.IsImportant == true,
             ReminderEnabled = hasTime && original?.ReminderEnabled == true,

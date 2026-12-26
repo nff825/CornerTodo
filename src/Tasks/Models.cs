@@ -7,6 +7,7 @@ namespace CornerTodo
 {
     public enum TaskPriority { High = 1, Normal = 2, Low = 3 }
     public enum TaskSortMode { Deadline = 0, Priority = 1 }
+    public enum ProgressDisplay { Automatic, Elapsed, Completion, Both, Hidden }
 
     public sealed class TodoItem
     {
@@ -25,6 +26,11 @@ namespace CornerTodo
         public bool HasDeadline { get; set; }
         public bool HasTime { get; set; }
         public DateTime? DeadlineSetAt { get; set; }
+        public DateTime? PlannedStart { get; set; }
+        public bool HasStartTime { get; set; }
+        // Null means untracked. Keep the last unfinished value for undo.
+        public int? Progress { get; set; }
+        public int? CompletionPercent { get { return IsCompleted && Progress.HasValue ? 100 : Progress; } }
         public string RecurringRuleId { get; set; }
         public DateTime? OccurrenceDate { get; set; }
         public string RepeatLabel { get; set; }
@@ -64,11 +70,13 @@ namespace CornerTodo
         public AppearanceSettings Appearance { get; set; }
         public TaskSortMode SortMode { get; set; }
         public int QuadrantUrgentHours { get; set; }
+        public ProgressDisplay ProgressMode { get; set; }
+        public bool QuadrantOverview { get; set; }
     }
 
     public sealed class TodoState
     {
-        public const int CurrentVersion = 6;
+        public const int CurrentVersion = 8;
 
         public TodoState()
         {
@@ -100,7 +108,7 @@ namespace CornerTodo
             DateTime deadline = Deadline(item);
             DateTime current = LocalTime(now);
             if (current >= deadline) return 1;
-            DateTime started = LocalTime(item.DeadlineSetAt ?? item.CreatedAt);
+            DateTime started = LocalTime(item.PlannedStart ?? item.DeadlineSetAt ?? item.CreatedAt);
             if (current <= started || deadline <= started) return 0;
             return Math.Max(0, Math.Min(1, (current - started).TotalSeconds / (deadline - started).TotalSeconds));
         }
@@ -114,6 +122,24 @@ namespace CornerTodo
             if (item.HasTime) return due;
             // A date without a time stays valid throughout that calendar day.
             return due.Date == DateTime.MaxValue.Date ? DateTime.MaxValue : due.Date.AddDays(1);
+        }
+
+        public static bool BeforeStart(TodoItem item, DateTime now)
+        {
+            return !item.IsCompleted && item.PlannedStart.HasValue && LocalTime(now) < LocalTime(item.PlannedStart.Value);
+        }
+
+        internal static void ValidateStart(DateTime? start, bool timed, bool hasDeadline, DateTime due, bool hasTime)
+        {
+            if (!start.HasValue) {
+                if (timed) throw new ArgumentException("请先设置开始日期。");
+                return;
+            }
+            DateTime value = LocalTime(start.Value);
+            if (value == DateTime.MinValue || (!timed && value.TimeOfDay != TimeSpan.Zero))
+                throw new ArgumentException("请设置有效的开始日期和时刻。");
+            if (hasDeadline && (hasTime ? value > LocalTime(due) : value.Date > LocalTime(due).Date))
+                throw new ArgumentException("计划开始时间不能晚于截止时间。");
         }
 
         public static bool IsOverdue(TodoItem item, DateTime now)
@@ -130,14 +156,14 @@ namespace CornerTodo
 
         public static double Urgency(TodoItem item, DateTime now)
         {
-            if (item == null || item.IsCompleted || !item.HasDeadline) return 0;
+            if (item == null || item.IsCompleted || !item.HasDeadline || BeforeStart(item, now)) return 0;
             DateTime deadline = Deadline(item);
             double remaining = (deadline - LocalTime(now)).TotalSeconds;
             if (remaining <= 0) return 1;
 
             // The original scheduling interval is fixed until the deadline is
             // actually changed. Opening the app or editing text cannot restart it.
-            DateTime scheduled = LocalTime(item.DeadlineSetAt ?? item.CreatedAt);
+            DateTime scheduled = LocalTime(item.PlannedStart ?? item.DeadlineSetAt ?? item.CreatedAt);
             double window = Math.Min(TimeSpan.FromHours(24).TotalSeconds, (deadline - scheduled).TotalSeconds);
             if (window <= 0 || Double.IsNaN(window) || Double.IsInfinity(window)) return 0;
             double progress = Math.Max(0, Math.Min(1, 1 - remaining / window));
@@ -168,6 +194,11 @@ namespace CornerTodo
 
         public static string FormatDue(TodoItem item, DateTime now)
         {
+            return FormatDue(item, now, false);
+        }
+
+        internal static string FormatDue(TodoItem item, DateTime now, bool includeWeekday)
+        {
             if (item == null) throw new ArgumentNullException("item");
             if (!item.HasDeadline) return "未设截止";
             DateTime due = LocalTime(item.DueDate);
@@ -178,20 +209,25 @@ namespace CornerTodo
             else if (days == 1) date = "明天";
             else if (days == -1) date = "昨天";
             else date = due.ToString(due.Year == today.Year ? "M月d日" : "yyyy年M月d日", CultureInfo.InvariantCulture);
-            return item.HasTime ? date + " " + due.ToString("HH:mm", CultureInfo.InvariantCulture) : date;
+            if (includeWeekday) date += "（周" + "日一二三四五六"[(int)due.DayOfWeek] + "）";
+            return item.HasTime ? date + (includeWeekday ? "" : " ") + due.ToString("HH:mm", CultureInfo.InvariantCulture) : date;
         }
 
         public static string FormatAttention(TodoItem item, DateTime now)
         {
-            string due = FormatDue(item, now);
-            if (item.IsCompleted || !item.HasDeadline) return due;
+            return FormatDue(item, now) + AttentionSuffix(item, now);
+        }
+
+        internal static string AttentionSuffix(TodoItem item, DateTime now)
+        {
+            if (item.IsCompleted || !item.HasDeadline) return "";
             DateTime localNow = LocalTime(now);
             DateTime deadline = Deadline(item);
             if (IsOverdue(item, localNow))
-                return due + " · 已逾期" + ElapsedLabel(localNow - deadline);
+                return " · " + OverdueLabel(now.ToUniversalTime() - (item.HasTime ? item.DueDate : deadline).ToUniversalTime());
             if (IsUrgent(item, localNow))
-                return due + " · 剩余" + RemainingLabel(deadline - localNow);
-            return due;
+                return " · 剩余" + RemainingLabel(deadline - localNow);
+            return "";
         }
 
         public static IEnumerable<TodoItem> Pending(TodoState state)
@@ -227,27 +263,26 @@ namespace CornerTodo
             return value.Kind == DateTimeKind.Utc ? value.ToLocalTime() : value;
         }
 
-        private static string RemainingLabel(TimeSpan remaining)
+        internal static string RemainingLabel(TimeSpan remaining)
         {
             if (remaining.TotalMinutes < 1) return "不足1分钟";
             // Round future durations upward so that a pending task never says zero.
-            int minutes = (int)Math.Ceiling(remaining.TotalMinutes);
-            if (minutes < 60) return minutes.ToString(CultureInfo.InvariantCulture) + "分钟";
-            int hours = minutes / 60;
-            int rest = minutes % 60;
-            return hours.ToString(CultureInfo.InvariantCulture) + "小时" +
-                (rest == 0 ? "" : rest.ToString(CultureInfo.InvariantCulture) + "分钟");
+            return Duration((long)Math.Ceiling(remaining.TotalMinutes));
         }
 
-        private static string ElapsedLabel(TimeSpan elapsed)
+        internal static string OverdueLabel(TimeSpan elapsed)
         {
-            if (elapsed.TotalDays >= 1)
-                return Math.Floor(elapsed.TotalDays).ToString("0", CultureInfo.InvariantCulture) + "天";
-            if (elapsed.TotalHours >= 1)
-                return Math.Floor(elapsed.TotalHours).ToString("0", CultureInfo.InvariantCulture) + "小时";
-            if (elapsed.TotalMinutes >= 1)
-                return Math.Floor(elapsed.TotalMinutes).ToString("0", CultureInfo.InvariantCulture) + "分钟";
-            return "不足1分钟";
+            if (elapsed <= TimeSpan.Zero) return "已到截止时间";
+            long minutes = elapsed.Ticks / TimeSpan.TicksPerMinute;
+            return "已逾期" + (minutes == 0 ? "不足1分钟" : Duration(minutes));
+        }
+
+        private static string Duration(long minutes)
+        {
+            long days = minutes / 1440, hours = (minutes % 1440) / 60, rest = minutes % 60;
+            return (days > 0 ? days.ToString(CultureInfo.InvariantCulture) + "天" : "")
+                + (hours > 0 ? hours.ToString(CultureInfo.InvariantCulture) + "小时" : "")
+                + (rest > 0 ? rest.ToString(CultureInfo.InvariantCulture) + "分钟" : "");
         }
     }
 }

@@ -33,8 +33,16 @@ internal static class ReminderWindowTests
             Click(Find(window, "reminder-view")); Click(Find(window, "reminder-complete")); Click(Find(window, "reminder-dismiss"));
             Check(views == 1 && completions == 1 && dismissals == 1 && !one.IsCompleted && one.ReminderHandledAt == null,
                 "Card actions mutated task state directly or dismiss invoked completion.");
-            window.ShowFailure("示例保存失败，可稍后重试。"); Check(window.ErrorText.Visibility == Visibility.Visible, "Save retry feedback is missing.");
-            window.ErrorText.Visibility = Visibility.Collapsed;
+            var second = ReminderControllerTests.Item("card-two");
+            window.UpdateItems(new[] { one, second }, null, null);
+            window.ShowFailure(second, "示例保存失败，可稍后重试。");
+            window.UpdateItems(new[] { one, second }, null, null);
+            Check(window.ErrorText.Visibility == Visibility.Visible, "A timer tick dismissed the retry feedback.");
+            window.UpdateItems(new[] { second }, null, null);
+            Check(window.ErrorText.Visibility == Visibility.Visible, "Completing another reminder cleared an unresolved error.");
+            window.UpdateItems(new[] { one, second }, null, null);
+            window.UpdateItems(new[] { one }, null, null);
+            Check(window.ErrorText.Visibility == Visibility.Collapsed && window.ErrorText.Text == "", "An old save error remained after a successful retry.");
             Render(window, Path.Combine(output, "reminder-card.png"));
         }
         using (var scope = new CardScope()) {
@@ -63,6 +71,13 @@ internal static class ReminderWindowTests
             item.DueDate = Now; Check(ReminderWindow.Remaining(item, Now) == "已到截止时间", "At-deadline reminder says it is early.");
             item.DueDate = Now.AddSeconds(30); Check(ReminderWindow.Remaining(item, Now) == "距截止不足1分钟", "Sub-minute remaining time is misleading.");
             item.DueDate = Now.AddMinutes(-90); Check(ReminderWindow.Remaining(item, Now) == "已逾期1小时30分钟", "Late reminder duration is incorrect.");
+            foreach (int seconds in new[] { 0, 1, 59, 60, 70, 3570, 3600, 5401, 86400, 91801 }) {
+                item.DueDate = Now.AddSeconds(-seconds);
+                string label = ReminderWindow.Remaining(item, Now);
+                Check(TodoRules.AttentionSuffix(item, Now) == " · " + label, "Popup and list disagree about lateness at " + seconds + " seconds.");
+                if (seconds == 70) Check(label == "已逾期1分钟", "Started minutes were counted as elapsed.");
+                if (seconds == 3570) Check(label == "已逾期59分钟", "The popup rounded up to the next hour.");
+            }
             item.DueDate = Now.AddDays(1).AddHours(2).AddMinutes(30).ToUniversalTime();
             Check(ReminderWindow.Remaining(item, Now.ToUniversalTime()) == "距截止还有1天2小时30分钟", "UTC deadlines changed elapsed-time presentation.");
         }

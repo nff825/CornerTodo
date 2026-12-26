@@ -413,7 +413,11 @@ public sealed class TodoWindow : Window
         var hiding = Menu((state.Settings.EdgeAutoHide ? "✓ " : "") + "贴边自动收起", ToggleEdgeMode);
         var menu = new ContextMenu { ItemsSource = new object[] {
             Menu("添加待办", () => Edit(null)), panelToggle, new Separator(),
-            Menu("外观设置…", EditAppearance), Menu("恢复清晰浅色", () => Execute(() => session.SetAppearance(AppearanceSettings.CreateLight()))),
+            Menu("外观设置…", EditAppearance), Menu("恢复清晰浅色", () => Execute(() =>
+            {
+                var current = AppearanceSettings.Normalize(state.Settings.Appearance);
+                session.SetAppearance(current.WithColorsFrom(AppearanceSettings.CreateLight()));
+            })),
             new Separator(), automatic, hiding, Menu("恢复右上角位置", RestorePanel), Menu("使用说明", ShowHelp), new Separator(), Menu("退出 CornerTodo", requestExit) } };
         menu.Opened += (_, _) => {
             automatic.Header = (state.Settings.AutoExpand ? "✓ " : "") + "随截止时间扩大";

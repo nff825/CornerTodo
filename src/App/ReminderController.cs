@@ -10,7 +10,7 @@ namespace CornerTodo
         void Present(IList<TodoItem> items, Action<TodoItem> view, Action<TodoItem> complete, Action dismissed);
         void Hide();
         void Clear();
-        void ShowError(string text);
+        void ShowError(TodoItem notification, string text);
     }
 
     internal interface IReminderTimer : IDisposable
@@ -157,12 +157,12 @@ namespace CornerTodo
             try {
                 TodoItem current = Current(snapshot(), notification);
                 if (current != null && !blocked() && !complete(TodoStateCopy.Copy(current)))
-                    presenter.ShowError("完成状态未保存，请稍后重试。");
+                    presenter.ShowError(notification, "完成状态未保存，请稍后重试。");
                 Refresh();
             }
             catch (Exception error) {
                 SafeReport(error);
-                if (!disposed) presenter.ShowError("完成状态未保存，请稍后重试。");
+                if (!disposed) presenter.ShowError(notification, "完成状态未保存，请稍后重试。");
             }
         }
 

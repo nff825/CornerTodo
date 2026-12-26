@@ -21,10 +21,12 @@ internal static class RecurringUiTests
     {
         checks = 0;
         EditorDefaultsAndDrafts();
+        WorkdaysAndPlan();
         FrequencyChoicesAndInstanceScope();
         CustomIntervalsAndSelectedDates(outputDirectory);
         SwitchingRulesKeepsDeadlineOffsets();
         EditedRulePreviewUsesFutureUnpreparedPeriods();
+        EarlierSelectedDatePreview();
         RowActionsAndHistory();
         ManagementCommandsAndFailure();
         CatchUpChoices();
@@ -71,6 +73,49 @@ internal static class RecurringUiTests
             }
         }
         finally { editor.Close(); }
+    }
+
+    private static void WorkdaysAndPlan()
+    {
+        TaskDraft result = null;
+        var editor = new TaskEditor(null, false, delegate(TaskDraft draft) { result = draft; return false; });
+        try { using (var host = new Host(editor)) {
+            host.Find<TextBox>("待办事项").Text = "月报";
+            var start = host.Find<CheckBox>("设置计划开始日期");
+            var progress = host.Find<CheckBox>("跟踪完成进度");
+            Assert(start.IsChecked == false && progress.IsChecked == false, "Tracking and planning must be opt in.");
+            start.IsChecked = true; progress.IsChecked = true;
+            host.Find<DatePicker>("计划开始日期").SelectedDate = DateTime.Today.AddDays(1);
+            Click(host.Find<Button>("保存待办"));
+            Assert(result == null && host.Find<TextBlock>("待办编辑错误提示").Text.Contains("不能晚于"), "Start after end accepted.");
+            host.Find<CheckBox>("设置截止日期").IsChecked = false;
+            host.Find<CheckBox>("设置开始时刻").IsChecked = true;
+            var input = host.Find<TextBox>("完成进度百分比");
+            input.Text = "101"; Click(host.Find<Button>("保存待办"));
+            Assert(result == null, "Completion above 100 accepted.");
+            input.Text = "35"; var slider = host.Find<Slider>("调整完成进度");
+            Assert(slider.Value == 35, "Typing did not update slider.");
+            slider.Value = 62; Click(host.Find<Button>("保存待办"));
+            Assert(result != null && result.Progress == 62 && result.PlannedStart == DateTime.Today.AddDays(1).AddHours(9) &&
+                result.HasStartTime && !result.HasDeadline, "Plan round trip failed.");
+            result = null;
+            host.Find<CheckBox>("重复任务").IsChecked = true;
+            host.Find<RadioButton>("重复方式：按月").IsChecked = true;
+            host.Find<CheckBox>("按工作日重复").IsChecked = true;
+            host.Find<ComboBox>("工作日顺序").SelectedIndex = 1;
+            host.Find<ComboBox>("第几个工作日").SelectedIndex = 1;
+            host.Find<ComboBox>("工作日历").SelectedIndex = 1;
+            Click(host.Find<Button>("保存待办"));
+            Assert(result != null && result.Recurrence.Workdays == WorkdayMode.FromEnd && result.Recurrence.DayOfMonth == 2 &&
+                result.Recurrence.WeekdaysOnly && result.Progress == 0 &&
+                result.PlannedStart == result.Recurrence.StartDate.AddHours(9), "Monthly draft, period reset or anchor incorrect.");
+            host.Find<RadioButton>("重复方式：按天").IsChecked = true;
+            Click(host.Find<Button>("保存待办"));
+            Assert(result.Recurrence.Workdays == WorkdayMode.Every && result.Recurrence.IntervalDays == 1, "Daily workday draft incorrect.");
+            host.Find<CheckBox>("重复任务").IsChecked = false;
+            Click(host.Find<Button>("保存待办"));
+            Assert(result.Recurrence == null && result.Progress == 62, "Switching modes lost typed progress.");
+        } } finally { editor.Close(); }
     }
 
     private static void FrequencyChoicesAndInstanceScope()
@@ -264,6 +309,26 @@ internal static class RecurringUiTests
         } } finally { editor.Close(); }
     }
 
+    private static void EarlierSelectedDatePreview()
+    {
+        DateTime today = DateTime.Today, extra = today.AddDays(1), first = today.AddDays(10), last = today.AddDays(13);
+        var rule = new RecurringTaskRule { ProcessedThrough = today, PreparedOccurrences = new List<DateTime> { first },
+            Recurrence = new RecurrenceOptions { Frequency = RecurrenceFrequency.SelectedDates, StartDate = first,
+                SelectedDates = new List<DateTime> { first, last } } };
+        var editor = new TaskEditor(new TodoItem { Text = "指定日期重复", HasDeadline = false }, false, delegate { return false; },
+            rule.Recurrence, true, 24, null, rule);
+        try { using (var host = new Host(editor)) {
+            var next = host.Find<TextBlock>("下次生成日期");
+            Assert(next.Text.Contains(last.ToString("M月d日", CultureInfo.InvariantCulture)), "Converted date appeared in the preview twice.");
+            if (extra.Month != first.Month) Click(host.Find<Button>("指定日期上个月"));
+            host.Find<CheckBox>("选择日期 " + extra.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).IsChecked = true;
+            string upcoming = host.Find<TextBlock>("接下来三次预览").Text;
+            Assert(next.Text.Contains(extra.ToString("M月d日", CultureInfo.InvariantCulture)) &&
+                upcoming.Contains(last.ToString("M月d日", CultureInfo.InvariantCulture)) &&
+                !upcoming.Contains(first.ToString("M月d日", CultureInfo.InvariantCulture)), "Inserted earlier date and prepared period disagree with the scheduler.");
+        } } finally { editor.Close(); }
+    }
+
     private static void RowActionsAndHistory()
     {
         TodoState state = Fixture(); int edited = 0, paused = 0, stopped = 0, deleted = 0;
@@ -312,10 +377,15 @@ internal static class RecurringUiTests
         int calls = 0; bool? chosen = null;
         var dialog = new RecurrenceCatchUpWindow(8, 2, delegate(bool include) { calls++; chosen = include; return false; });
         try { using (var host = new Host(dialog)) {
+            Assert(host.All<TextBlock>().Any(text => text.Text.Contains("所有已启用的重复规则")), "Global catch-up did not explain its scope.");
             Click(host.Find<Button>("补建遗漏周期")); Assert(calls == 1 && chosen == true, "Catch-up did not send explicit include intent.");
             Assert(host.All<TextBlock>().Any(text => text.Text.Contains("保存失败")), "Failed catch-up discarded the decision window.");
             Click(host.Find<Button>("跳过遗漏周期")); Assert(calls == 2 && chosen == false, "Skip did not remain a separate explicit choice.");
             Assert(host.All<TextBlock>().Any(text => text.Text.Contains("366")), "Large catch-up batches were not explained.");
+        } } finally { dialog.Close(); }
+        dialog = new RecurrenceCatchUpWindow(2, 1, delegate { return false; }, true);
+        try { using (var host = new Host(dialog)) {
+            Assert(host.All<TextBlock>().Any(text => text.Text.Contains("仅处理正在编辑的这条规则")), "Rule catch-up did not explain its scope.");
         } } finally { dialog.Close(); }
     }
 
@@ -336,7 +406,16 @@ internal static class RecurringUiTests
             using (interaction.EnterModal()) Assert(window.ProcessRecurrences(false) == 0, "A modal operation did not defer occurrence generation.");
             FieldInfo menu = typeof(MainWindow).GetField("menuOpen", BindingFlags.Instance | BindingFlags.NonPublic);
             menu.SetValue(window, true); Assert(window.ProcessRecurrences(false) == 0, "An open menu did not defer occurrence generation."); menu.SetValue(window, false);
-            Assert(window.ProcessRecurrences(false) == 1 && window.CurrentState.Items.Count == 1, "Main-window scheduling did not publish the generated task.");
+            FieldInfo hover = typeof(PanelController).GetField("pointerInside", BindingFlags.Instance | BindingFlags.NonPublic);
+            hover.SetValue(window.Interaction, true);
+            Assert(window.Interaction.IsInteractionBlocked, "Hover should continue to protect panel geometry.");
+            window.Interaction.BeginMove(new Point());
+            window.RefreshClock(now, false);
+            Assert(session.Snapshot().Items.Count == 0, "Dragging must not rebuild the row under the pointer.");
+            window.Interaction.EndMove();
+            window.RefreshClock(now, false);
+            Assert(window.CurrentState.Items.Count == 1, "A parked pointer stopped the daily recurrence.");
+            hover.SetValue(window.Interaction, false);
             Assert(window.ProcessRecurrences(false) == 0 && window.CurrentState.Items.Count == 1, "Repeated UI ticks duplicated an occurrence.");
             typeof(MainWindow).GetMethod("QueueRecurrenceCheck", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(window, null);
             var operation = (DispatcherOperation)typeof(MainWindow).GetField("recurrenceOperation", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window);

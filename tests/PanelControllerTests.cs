@@ -28,8 +28,13 @@ internal static class PanelControllerTests
             Run("Header buttons never initiate movement", HeaderButton);
             Run("Actual Thumb routed events resize, update the baseline and request one save", ResizeEvents);
             Run("Left grip fixes the right edge and saves the resized baseline", LeftResize);
+            Run("Resizing an enlarged panel holds the requested size only for this expansion", TemporaryResize);
+            Run("Moving a smaller temporary panel to a corner keeps ordinary bounds recoverable", TemporaryCorner);
+            Run("Resizing while docked survives the capsule and protects the ordinary size", DockedResize);
             Run("Manual resizing obeys minimums, work-area limits and disabled-grip state", ResizeLimits);
             Run("Collapsing stays at 88 DIP and turning growth off restores the baseline", CollapseAndGrowthOff);
+            Run("Reopening at the bottom after a move, restart or screen change preserves a usable list", ReopenAtBottom);
+            Run("Progress overview and edge capsule preserve expanded baseline", ProgressOverview);
             Run("Reset restores the default upper-right anchor without overwriting baseline dimensions", Reset);
             Run("A lost host receives no geometry calls", LostHost);
             Run("Disposal stops animation, removes event handlers and prevents further host access", Disposal);
@@ -179,7 +184,7 @@ internal static class PanelControllerTests
         {
             Button button = new Button { Content = "More" }; fixture.Header.Children.Add(button);
             fixture.Header.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left) {
-                RoutedEvent = UIElement.MouseLeftButtonDownEvent, Source = button
+                RoutedEvent = UIElement.PreviewMouseLeftButtonDownEvent, Source = button
             });
             Assert(!fixture.Controller.IsInteractionBlocked && fixture.Host.Calls == 0,
                 "A header button initiated a drag or accessed screen geometry.");
@@ -219,6 +224,80 @@ internal static class PanelControllerTests
         }
     }
 
+    private static void TemporaryResize()
+    {
+        using (Fixture fixture = new Fixture())
+        {
+            var controller = fixture.Controller;
+            Rect ordinary = controller.BaselineBounds;
+            controller.UpdateExpansion(1, false, true, true);
+            var left = fixture.LeftGrip;
+            left.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+            left.RaiseEvent(new DragDeltaEventArgs(330, -220) { RoutedEvent = Thumb.DragDeltaEvent });
+            left.RaiseEvent(new DragCompletedEventArgs(330, -220, false) { RoutedEvent = Thumb.DragCompletedEvent });
+            var adjusted = fixture.Host.Bounds;
+            Bounds(new Rect(1306, 18, 670, MaximumHeight - 220), adjusted, "Shrink towards the upper right");
+            Bounds(ordinary, controller.BaselineBounds, "Temporary resize changed persisted size");
+            controller.UpdateExpansion(1, false, false, false);
+            Assert(!controller.IsAnimating, "The first refresh started a snap-back.");
+            controller.UpdateExpansion(1, true, true, true);
+            Near(ordinary.Width, fixture.Host.Bounds.Width, "Collapsed width picked up enlarged size");
+            controller.UpdateExpansion(1, false, true, true);
+            Bounds(adjusted, fixture.Host.Bounds, "Expand lost the manual size");
+            controller.BeginMove(new Point()); controller.MoveTo(new Point(-70, 32)); controller.EndMove();
+            controller.UpdateExpansion(0.8, false, true, true);
+            Bounds(new Rect(1236, 50, 670, MaximumHeight - 220), fixture.Host.Bounds, "Movement lost manual size");
+            controller.BeginResize(); controller.ResizeBy(-80, -65); controller.EndResize();
+            controller.UpdateExpansion(1, false, true, true);
+            Bounds(new Rect(1236, 50, 590, MaximumHeight - 285), fixture.Host.Bounds, "Right grip must keep the left edge");
+            controller.UpdateExpansion(0, false, true, true);
+            Bounds(new Rect(1396, 50, 430, 475), fixture.Host.Bounds, "Ordinary size after urgency cleared");
+            controller.UpdateExpansion(1, false, true, true);
+            Near(1000, fixture.Host.Bounds.Width, "Temporary resize suppressed future growth");
+            controller.BeginResize(true); controller.ResizeBy(-50, 30); controller.EndResize();
+            controller.UpdateExpansion(0.5, false, true, true);
+            Near(715, fixture.Host.Bounds.Width, "A drag beyond the maximum must not lock the size");
+        }
+    }
+
+    private static void TemporaryCorner()
+    {
+        using (Fixture fixture = new Fixture())
+        {
+            var controller = fixture.Controller;
+            controller.UpdateExpansion(1, false, true, true);
+            controller.BeginResize(true); controller.ResizeBy(800, -800); controller.EndResize();
+            controller.BeginMove(new Point()); controller.MoveTo(new Point(-3000, 3000)); controller.EndMove();
+            Bounds(new Rect(8, 912, 320, 280), fixture.Host.Bounds, "Temporary size on bottom left");
+            Rect safe = new Rect(8, 717, 430, 475);
+            Bounds(safe, controller.BaselineBounds, "Saving a corner position clipped the original size");
+            controller.UpdateExpansion(0, false, true, true);
+            Bounds(safe, fixture.Host.Bounds, "Restoring a corner position clipped the original size");
+        }
+    }
+
+    private static void DockedResize()
+    {
+        using (Fixture fixture = new Fixture())
+        {
+            var controller = fixture.Controller;
+            controller.SetEdgeAutoHide(true);
+            controller.UpdateExpansion(1, false, true, true);
+            var ordinary = controller.BaselineBounds;
+            controller.BeginResize(true); controller.ResizeBy(450, -320); controller.EndResize();
+            Rect adjusted = fixture.Host.Bounds;
+            Near(1992, adjusted.Right, "Left grip lost the docked edge");
+            Near(550, adjusted.Width, "Left grip failed to shrink overdue panel");
+            HideAtEdge(fixture);
+            controller.RevealFromEdge(1, false);
+            Bounds(adjusted, fixture.Host.Bounds, "Edge reveal lost the manual size");
+            Bounds(ordinary, controller.BaselineBounds, "Saved baseline picked up the temporary size");
+            controller.Initialize(Settings());
+            controller.UpdateExpansion(1, false, true, true);
+            Near(1000, fixture.Host.Bounds.Width, "A new session inherited a temporary size");
+        }
+    }
+
     private static void ResizeLimits()
     {
         using (Fixture fixture = new Fixture(false))
@@ -250,6 +329,26 @@ internal static class PanelControllerTests
             Near(1000, fixture.Host.Bounds.Width, "Expansion after uncollapsing");
             fixture.Controller.UpdateExpansion(0, false, true, true);
             Bounds(new Rect(1546, 18, 430, 475), fixture.Host.Bounds, "Turning growth off did not restore the baseline");
+        }
+    }
+
+    private static void ReopenAtBottom()
+    {
+        using (Fixture fixture = new Fixture())
+        {
+            var controller = fixture.Controller;
+            controller.UpdateExpansion(0, true, true, true);
+            controller.BeginMove(new Point()); controller.MoveTo(new Point(0, 3000)); controller.EndMove();
+            Near(1104, fixture.Host.Bounds.Top, "Allow a folded panel at the bottom");
+            controller.UpdateExpansion(0, false, true, true);
+            Bounds(new Rect(1546, 717, 430, 475), fixture.Host.Bounds, "Open upwards after dragging");
+            var saved = Settings(); saved.Collapsed = true; saved.Top = 1104;
+            controller.Initialize(saved); controller.UpdateExpansion(0, true, true, true);
+            Near(1104, fixture.Host.Bounds.Top, "Retain folded position on restart");
+            fixture.Host.Area = new Rect(0, 0, 1280, 720);
+            controller.UpdateExpansion(0, false, true, true);
+            Bounds(new Rect(842, 237, 430, 475), fixture.Host.Bounds, "Fit the saved size on a smaller monitor");
+            Near(475, controller.BaselineBounds.Height, "Baseline after reopening");
         }
     }
 
@@ -349,6 +448,21 @@ internal static class PanelControllerTests
                 "Hide must notify once without persisting capsule geometry.");
             After(fixture, 1000);
             Assert(notifications == 1, "Polling raised duplicate hidden notifications.");
+        }
+    }
+
+    private static void ProgressOverview()
+    {
+        using (Fixture fixture = new Fixture(false)) {
+            WidgetSettings settings = Settings(); settings.EdgeAutoHide = settings.QuadrantOverview = true;
+            fixture.Controller.Initialize(settings);
+            Rect baseline = fixture.Controller.BaselineBounds;
+            fixture.Controller.UpdateExpansion(0, true, true, true);
+            Near(296, fixture.Host.Bounds.Height, "Overview height");
+            Leave(fixture); After(fixture, 801);
+            Bounds(new Rect(1940, 18, 60, 184), fixture.Host.Bounds, "Overview capsule");
+            fixture.Controller.RevealFromEdge(0, false);
+            Bounds(baseline, fixture.Host.Bounds, "Overview changed the ordinary dimensions");
         }
     }
 

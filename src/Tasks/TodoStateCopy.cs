@@ -21,7 +21,8 @@ namespace CornerTodo
                     AutoExpand = settings.AutoExpand, EdgeAutoHide = settings.EdgeAutoHide,
                     AlwaysOnTop = settings.AlwaysOnTop, FloatingAutoExpand = settings.FloatingAutoExpand,
                     Appearance = AppearanceSettings.Normalize(settings.Appearance), SortMode = settings.SortMode,
-                    QuadrantUrgentHours = settings.QuadrantUrgentHours
+                    QuadrantUrgentHours = settings.QuadrantUrgentHours,
+                    ProgressMode = settings.ProgressMode, QuadrantOverview = settings.QuadrantOverview
                 }
             };
         }
@@ -33,6 +34,7 @@ namespace CornerTodo
                 Id = item.Id, Text = item.Text, Notes = item.Notes, Priority = item.Priority, IsImportant = item.IsImportant,
                 FileLinks = FileLinkRules.Copy(item.FileLinks),
                 IsCompleted = item.IsCompleted,
+                PlannedStart = item.PlannedStart, HasStartTime = item.HasStartTime, Progress = item.Progress,
                 CreatedAt = item.CreatedAt, CompletedAt = item.CompletedAt,
                 DueDate = item.DueDate, HasDeadline = item.HasDeadline, HasTime = item.HasTime, DeadlineSetAt = item.DeadlineSetAt,
                 RecurringRuleId = item.RecurringRuleId, OccurrenceDate = item.OccurrenceDate, RepeatLabel = item.RepeatLabel,

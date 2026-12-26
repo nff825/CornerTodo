@@ -16,6 +16,7 @@ internal static class DisplayModeTests
     {
         DefaultAndMenu();
         IndependentGrowthAndBaseline();
+        TemporarySizeAndModeChanges();
         SaveFailureAndBusyGuards();
         SavedModeAndChildren();
         FloatingEdgeCapsule();
@@ -72,6 +73,32 @@ internal static class DisplayModeTests
             fixture.Window.SaveGeometry();
             Check(fixture.State.Width == 430 && fixture.State.Height == 475 &&
                 fixture.Window.Interaction.BaselineBounds == baseline, "Mode switching changed the ordinary-size baseline.");
+        }
+    }
+
+    private static void TemporarySizeAndModeChanges()
+    {
+        using (Fixture fixture = new Fixture(false, true)) {
+            var window = fixture.Window;
+            var controller = window.Interaction;
+            Rect original = fixture.Host.Bounds;
+            Check(window.Panel.LeftGrip.IsEnabled && window.Panel.Grip.IsEnabled, "Overdue task disabled manual resizing.");
+            controller.BeginResize(true); controller.ResizeBy(240, -200); controller.EndResize();
+            Rect adjusted = fixture.Host.Bounds;
+            Check(adjusted.Width < original.Width && adjusted.Right == original.Right, "Docked left grip did not resize.");
+            window.RefreshClock(DateTime.Now.AddSeconds(15), false);
+            UpdateExpansion(window);
+            window.SaveGeometry();
+            Check(adjusted == fixture.Host.Bounds && fixture.State.AutoExpand && fixture.State.Width == 430 && fixture.State.Height == 475,
+                "An overdue refresh or a save discarded the temporary size or changed the user's settings.");
+            Check(window.TrySetAlwaysOnTop(true) && fixture.Host.Bounds.Width == 430, "Switching to floating kept a temporary size.");
+            Check(window.TrySetAlwaysOnTop(false) && fixture.Host.Bounds == original, "Switching back did not resume growth.");
+            controller.BeginResize(true); controller.ResizeBy(160, -125); controller.EndResize();
+            MenuItem growth = Find(fixture.Menu, "auto-expand");
+            growth.IsChecked = false; Click(growth);
+            Check(fixture.Host.Bounds.Width == 430, "Turning off growth retained a temporary size.");
+            growth.IsChecked = true; Click(growth);
+            Check(fixture.Host.Bounds == original, "Re-enabling automatic growth did not restore the full size.");
         }
     }
 

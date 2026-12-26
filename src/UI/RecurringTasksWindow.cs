@@ -89,15 +89,17 @@ namespace CornerTodo
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var content = new StackPanel { Margin = new Thickness(0, 5, 10, 9) };
             var title = Theme.Text(rule.Text, 14, Theme.Ink); title.FontWeight = FontWeights.SemiBold; content.Children.Add(title);
-            var state = Theme.Text(rule.IsPaused ? "已暂停" : "已启用", 11, rule.IsPaused ? Theme.Muted : Theme.Accent);
+            DateTime? next = RecurringTasks.NextOccurrence(rule, now);
+            bool exhausted = !rule.IsPaused && !next.HasValue && rule.Recurrence.Frequency == RecurrenceFrequency.SelectedDates;
+            var state = Theme.Text(rule.IsPaused ? "已暂停" : exhausted ? "无后续日期" : "已启用", 11, rule.IsPaused || exhausted ? Theme.Muted : Theme.Accent);
             state.Margin = new Thickness(0, 3, 0, 2); content.Children.Add(state);
             string deadline = !rule.HasDeadline ? " · 未设截止" : " · 每期截止" + (rule.DeadlineOffsetDays == 0 ? "当天" : "顺延" + rule.DeadlineOffsetDays + "天") +
                 (rule.HasTime ? " " + TimeSpan.FromTicks(rule.DeadlineTimeTicks).ToString(@"hh\:mm", CultureInfo.InvariantCulture) : "");
             content.Children.Add(Theme.Text(RecurringTasks.Label(rule.Recurrence) + deadline, 12, Theme.Muted));
             if (rule.ReminderEnabled) content.Children.Add(Theme.Text("提醒：" + ReminderRules.FormatLeadTime(rule.ReminderMinutesBefore) + " · 每期独立提醒", 11, Theme.Muted));
-            DateTime? next = rule.IsPaused ? null : RecurringTasks.NextOccurrence(rule, now);
             string nextText = rule.IsPaused ? "恢复后继续按计划生成" : next.HasValue ? "下次生成：" + next.Value.ToString(next.Value.Year == now.Year ? "M月d日" : "yyyy年M月d日", CultureInfo.InvariantCulture) : "没有后续日期";
-            content.Children.Add(Theme.Text(nextText, 12, Theme.Muted)); row.Children.Add(content);
+            if (!exhausted) content.Children.Add(Theme.Text(nextText, 12, Theme.Muted));
+            row.Children.Add(content);
             var actions = new StackPanel { Orientation = Orientation.Vertical, VerticalAlignment = VerticalAlignment.Center };
             AddAction(actions, "编辑", "编辑后续规则：" + rule.Text, delegate { if (edit != null) edit(rule.Id); Refresh(); });
             AddAction(actions, rule.IsPaused ? "恢复" : "暂停", "切换重复规则：" + rule.Text, delegate {
@@ -121,7 +123,7 @@ namespace CornerTodo
 
     internal sealed class RecurrenceCatchUpWindow : Window
     {
-        internal RecurrenceCatchUpWindow(long missed, int dueToday, Func<bool, bool> resolve)
+        internal RecurrenceCatchUpWindow(long missed, int dueToday, Func<bool, bool> resolve, bool singleRule = false)
         {
             Title = "处理遗漏周期"; Width = 480; Height = 290; MinWidth = 300; MinHeight = 220;
             Background = Theme.Brush("#F4F9FB"); Foreground = Theme.Ink; FontSize = 14;
@@ -132,7 +134,9 @@ namespace CornerTodo
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var body = new StackPanel(); root.Children.Add(body);
             body.Children.Add(Theme.Text("有 " + missed + " 期历史计划尚未处理", 19, Theme.Ink));
-            var text = Theme.Text("今天待生成 " + dueToday + " 项。可补建历史事项，或跳过遗漏，仅生成当期。已有事项和完成历史都会保留。每批最多补建366条，剩余可继续处理。", 13, Theme.Muted);
+            string scope = singleRule ? "仅处理正在编辑的这条规则。" : "将处理所有已启用的重复规则。";
+            var text = Theme.Text(scope + "今天待生成 " + dueToday + " 项。跳过遗漏只生成当期，保留已有事项和完成记录。每批最多补建" +
+                RecurringTasks.MaximumBatchSize + "条，剩余可继续处理。", 13, Theme.Muted);
             text.Margin = new Thickness(0, 13, 0, 0); body.Children.Add(text);
             var error = Theme.Text("", 12, Theme.Warning); Grid.SetRow(error, 1); root.Children.Add(error);
             var buttons = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };

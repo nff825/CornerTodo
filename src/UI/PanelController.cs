@@ -36,7 +36,7 @@ namespace CornerTodo
     internal sealed class PanelController : IDisposable
     {
         private readonly Window window;
-        private readonly UIElement header;
+        private readonly UIElement surface;
         private readonly Thumb grip;
         private readonly Thumb leftGrip;
         private bool fromLeft;
@@ -52,9 +52,11 @@ namespace CornerTodo
         private static readonly TimeSpan EdgeHideDelay = TimeSpan.FromMilliseconds(800);
         private bool disposed;
         private bool initialized;
+        private bool movePending;
         private bool moving;
         private bool resizing;
         private bool collapsed;
+        internal bool ShowOverview { get; set; }
         private double baseWidth;
         private double baseHeight;
         private double anchorRight;
@@ -72,18 +74,19 @@ namespace CornerTodo
         private bool pointerInside;
         private DateTime? edgeHideDue;
         private double latestProgress;
+        private Size? temporarySize;
 
-        public PanelController(Window window, UIElement header, Thumb grip, IPanelHost host,
+        public PanelController(Window window, UIElement surface, Thumb grip, IPanelHost host,
             Func<bool> externallyBlocked, Func<bool> hostLost, Action scheduleSave, Action resumeAttention)
-            : this(window, header, grip, host, externallyBlocked, hostLost, scheduleSave, resumeAttention,
+            : this(window, surface, grip, host, externallyBlocked, hostLost, scheduleSave, resumeAttention,
                 delegate { return DateTime.UtcNow; }) { }
 
-        internal PanelController(Window window, UIElement header, Thumb grip, IPanelHost host,
+        internal PanelController(Window window, UIElement surface, Thumb grip, IPanelHost host,
             Func<bool> externallyBlocked, Func<bool> hostLost, Action scheduleSave, Action resumeAttention,
             Func<DateTime> utcNow, Thumb leftGrip = null)
         {
             if (window == null) throw new ArgumentNullException("window");
-            if (header == null) throw new ArgumentNullException("header");
+            if (surface == null) throw new ArgumentNullException("surface");
             if (grip == null) throw new ArgumentNullException("grip");
             if (host == null) throw new ArgumentNullException("host");
             if (externallyBlocked == null) throw new ArgumentNullException("externallyBlocked");
@@ -91,7 +94,7 @@ namespace CornerTodo
             if (scheduleSave == null) throw new ArgumentNullException("scheduleSave");
             if (resumeAttention == null) throw new ArgumentNullException("resumeAttention");
             if (utcNow == null) throw new ArgumentNullException("utcNow");
-            this.window = window; this.header = header; this.grip = grip; this.host = host;
+            this.window = window; this.surface = surface; this.grip = grip; this.host = host;
             this.externallyBlocked = externallyBlocked; this.hostLost = hostLost;
             this.scheduleSave = scheduleSave; this.resumeAttention = resumeAttention; this.utcNow = utcNow;
             animationTimer = new DispatcherTimer(DispatcherPriority.Background, window.Dispatcher);
@@ -100,10 +103,10 @@ namespace CornerTodo
             edgeTimer = new DispatcherTimer(DispatcherPriority.Background, window.Dispatcher);
             edgeTimer.Interval = TimeSpan.FromMilliseconds(100);
             edgeTimer.Tick += EdgeTick;
-            header.MouseLeftButtonDown += HeaderDown;
-            header.MouseMove += HeaderMove;
-            header.MouseLeftButtonUp += HeaderUp;
-            header.LostMouseCapture += LostCapture;
+            surface.PreviewMouseLeftButtonDown += SurfaceDown;
+            surface.PreviewMouseMove += SurfaceMove;
+            surface.PreviewMouseLeftButtonUp += SurfaceUp;
+            surface.LostMouseCapture += LostCapture;
             grip.DragStarted += GripStarted;
             grip.DragDelta += GripDelta;
             grip.DragCompleted += GripCompleted;
@@ -127,11 +130,25 @@ namespace CornerTodo
         internal bool IsEdgeTimerRunning { get { return !disposed && edgeTimer.IsEnabled; } }
         public bool IsInteractionBlocked
         {
-            get { return !disposed && (window.IsMouseOver || pointerInside || moving || resizing || externallyBlocked()); }
+            get { return !disposed && (window.IsMouseOver || pointerInside || movePending || moving || resizing || externallyBlocked()); }
+        }
+        // Hover pauses window growth, but an idle pointer must not stop the calendar.
+        internal bool IsInputActive
+        {
+            get { return !disposed && (movePending || moving || resizing || externallyBlocked() ||
+                window.IsMouseCaptureWithin || ((window.IsMouseOver || pointerInside) &&
+                (Mouse.LeftButton == MouseButtonState.Pressed || Mouse.RightButton == MouseButtonState.Pressed))); }
         }
         public Rect BaselineBounds
         {
-            get { return initialized ? new Rect(anchorRight - baseWidth, anchorTop, baseWidth, baseHeight) : Rect.Empty; }
+            get
+            {
+                if (!initialized) return Rect.Empty;
+                Rect baseline = new Rect(anchorRight - baseWidth, anchorTop, baseWidth, baseHeight);
+                // A temporarily smaller panel can be moved closer to the left/bottom edge.
+                // Save a position where the original size can still be restored.
+                return temporarySize.HasValue && CanUseHost ? Clamp(baseline, host.WorkArea()) : baseline;
+            }
         }
 
         public void Initialize(WidgetSettings settings)
@@ -146,9 +163,15 @@ namespace CornerTodo
             anchorTop = settings.Top ?? (area.Top + 18);
             PanelBounds baseline = GrowthLayout.Target(ToPanel(area), anchorRight, anchorTop, baseWidth, baseHeight, 0, false);
             baseWidth = baseline.Width; baseHeight = baseline.Height;
-            anchorRight = baseline.Right; anchorTop = baseline.Top;
             collapsed = settings.Collapsed;
+            anchorRight = baseline.Right;
+            // A saved folded position may be lower than an open panel can fit.
+            // Restore it until the user expands, retaining the full height.
+            anchorTop = collapsed ? GrowthLayout.Target(ToPanel(area), anchorRight, anchorTop,
+                baseWidth, baseHeight, 0, true).Top : baseline.Top;
+            ShowOverview = settings.QuadrantOverview;
             latestProgress = 0;
+            temporarySize = null;
             edgeAutoHide = settings.EdgeAutoHide;
             edgeDocked = edgeAutoHide && NearRightEdge(area);
             if (edgeDocked) anchorRight = area.Right - 8;
@@ -157,10 +180,19 @@ namespace CornerTodo
             StartEdgeWatch();
         }
 
+        internal void ClearTemporarySize()
+        {
+            if (!temporarySize.HasValue) return;
+            Rect baseline = BaselineBounds;
+            anchorRight = baseline.Right; anchorTop = baseline.Top;
+            temporarySize = null;
+        }
+
         public void UpdateExpansion(double progress, bool collapsed, bool immediate, bool allowDuringInteraction)
         {
             if (!CanUseHost) { StopAnimation(); StopEdgeWatch(); return; }
             latestProgress = progress;
+            if (progress <= 0) ClearTemporarySize();
             this.collapsed = collapsed;
             if (edgeHidden)
             {
@@ -169,10 +201,19 @@ namespace CornerTodo
             if (!allowDuringInteraction && IsInteractionBlocked) { StopAnimation(); return; }
             Rect area = host.WorkArea();
             if (edgeAutoHide && edgeDocked) anchorRight = area.Right - 8;
+            // A manual adjustment during growth belongs to this expansion only.
+            // Leave the stored ordinary size and the collapsed view independent.
+            bool manual = temporarySize.HasValue && !collapsed;
             PanelBounds target = GrowthLayout.Target(ToPanel(area), anchorRight, anchorTop,
-                baseWidth, baseHeight, progress, collapsed);
+                manual ? temporarySize.Value.Width : baseWidth, manual ? temporarySize.Value.Height : baseHeight,
+                manual ? 0 : progress, collapsed);
             anchorRight = target.Right; anchorTop = target.Top;
             Rect next = ToRect(target);
+            if (collapsed && ShowOverview) {
+                next.Height = Math.Min(296, Math.Max(1, area.Height - 16));
+                next.Y = Math.Max(area.Top, Math.Min(next.Y, area.Bottom - next.Height - 8));
+                anchorTop = next.Top;
+            }
             if (immediate || collapsed)
             {
                 StopAnimation(); host.SetBounds(next); return;
@@ -234,7 +275,7 @@ namespace CornerTodo
             if (!CanUseHost) { StopAnimation(); StopEdgeWatch(); return; }
             if (!edgeAutoHide || !edgeDocked) { StopEdgeWatch(); return; }
             if (edgeHidden) { ApplyCapsuleBounds(host.WorkArea()); return; }
-            if (!edgeHideArmed || revealWaitsForEntry || window.IsMouseOver || pointerInside || moving || resizing ||
+            if (!edgeHideArmed || revealWaitsForEntry || window.IsMouseOver || pointerInside || movePending || moving || resizing ||
                 externallyBlocked() || (window.IsKeyboardFocusWithin && BlocksEdgeHideForKeyboard(Keyboard.FocusedElement as DependencyObject)))
             { edgeHideDue = null; return; }
             DateTime now = utcNow();
@@ -268,8 +309,8 @@ namespace CornerTodo
         }
         private void ApplyCapsuleBounds(Rect area)
         {
-            double width = Math.Min(48, Math.Max(1, area.Width));
-            double height = Math.Min(152, Math.Max(1, area.Height));
+            double width = Math.Min(ShowOverview ? 60 : 48, Math.Max(1, area.Width));
+            double height = Math.Min(ShowOverview ? 184 : 152, Math.Max(1, area.Height));
             double top = Math.Max(area.Top, Math.Min(anchorTop, area.Bottom - height));
             Rect next = new Rect(area.Right - width, top, width, height);
             if (!Near(host.GetBounds(), next)) host.SetBounds(next);
@@ -277,14 +318,23 @@ namespace CornerTodo
 
         internal void BeginMove(Point screenPosition)
         {
-            if (!CanUseHost || edgeHidden || externallyBlocked()) return;
+            if (!CanUseHost || edgeHidden || resizing || externallyBlocked()) return;
             edgeHideArmed = false; edgeHideDue = null;
             moving = true; StopAnimation(); dragStart = screenPosition; dragBounds = host.GetBounds();
         }
 
         internal void MoveTo(Point screenPosition)
         {
-            if (!CanUseHost || !moving) return;
+            if (!CanUseHost) return;
+            if (movePending)
+            {
+                if (Math.Abs(screenPosition.X - dragStart.X) < SystemParameters.MinimumHorizontalDragDistance &&
+                    Math.Abs(screenPosition.Y - dragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+                movePending = false;
+                BeginMove(dragStart);
+                if (!moving) { FinishPointerMove(); return; }
+            }
+            if (!moving) return;
             Rect bounds = dragBounds;
             bounds.X += screenPosition.X - dragStart.X;
             bounds.Y += screenPosition.Y - dragStart.Y;
@@ -309,7 +359,8 @@ namespace CornerTodo
 
         internal void BeginResize(bool resizeFromLeft = false)
         {
-            if (!CanUseHost || edgeHidden || collapsed || !grip.IsEnabled || externallyBlocked()) return;
+            if (!CanUseHost || edgeHidden || collapsed || moving || movePending || externallyBlocked()) return;
+            if (!(resizeFromLeft && leftGrip != null ? leftGrip : grip).IsEnabled) return;
             edgeHideArmed = false; edgeHideDue = null;
             fromLeft = resizeFromLeft;
             resizing = true; StopAnimation();
@@ -317,8 +368,9 @@ namespace CornerTodo
 
         internal void ResizeBy(double horizontal, double vertical)
         {
-            if (!CanUseHost || !resizing || collapsed || !grip.IsEnabled) return;
+            if (!CanUseHost || !resizing || collapsed || !(fromLeft && leftGrip != null ? leftGrip : grip).IsEnabled) return;
             Rect bounds = host.GetBounds(); Rect area = host.WorkArea();
+            Rect before = bounds;
             double right = bounds.Right;
             double room = fromLeft ? right - area.Left - 8 : area.Right - bounds.Left - 8;
             double requested = bounds.Width + (fromLeft ? -horizontal : horizontal);
@@ -326,7 +378,9 @@ namespace CornerTodo
             if (fromLeft) bounds.X = right - bounds.Width;
             bounds.Height = Math.Min(Math.Max(280, bounds.Height + vertical), area.Bottom - bounds.Top - 8);
             bounds.Height = Math.Min(bounds.Height, area.Height * (1100.0 / 1528.0));
-            baseWidth = bounds.Width; baseHeight = bounds.Height;
+            if (Near(bounds, before)) return;
+            if (latestProgress > 0) temporarySize = bounds.Size;
+            else { baseWidth = bounds.Width; baseHeight = bounds.Height; }
             anchorRight = bounds.Right; anchorTop = bounds.Top;
             host.SetBounds(bounds);
         }
@@ -362,18 +416,18 @@ namespace CornerTodo
         public void Dispose()
         {
             if (disposed) return;
-            disposed = true; moving = false; resizing = false; edgeHidden = false;
+            disposed = true; movePending = false; moving = false; resizing = false; edgeHidden = false;
             StopEdgeWatch(); edgeTimer.Tick -= EdgeTick;
             EdgeHiddenChanged = null;
             animationTimer.Stop(); animationTimer.Tick -= AnimationTick;
-            header.MouseLeftButtonDown -= HeaderDown; header.MouseMove -= HeaderMove;
-            header.MouseLeftButtonUp -= HeaderUp; header.LostMouseCapture -= LostCapture;
+            surface.PreviewMouseLeftButtonDown -= SurfaceDown; surface.PreviewMouseMove -= SurfaceMove;
+            surface.PreviewMouseLeftButtonUp -= SurfaceUp; surface.LostMouseCapture -= LostCapture;
             grip.DragStarted -= GripStarted; grip.DragDelta -= GripDelta; grip.DragCompleted -= GripCompleted;
             if (leftGrip != null) {
                 leftGrip.DragStarted -= GripStarted; leftGrip.DragDelta -= GripDelta; leftGrip.DragCompleted -= GripCompleted;
             }
             window.MouseEnter -= WindowEntered; window.MouseLeave -= WindowLeft; window.MouseMove -= WindowPointerMoved;
-            if (header.IsMouseCaptured) header.ReleaseMouseCapture();
+            if (surface.IsMouseCaptured) surface.ReleaseMouseCapture();
         }
 
         private bool CanUseHost { get { return !disposed && initialized && !hostLost(); } }
@@ -403,35 +457,58 @@ namespace CornerTodo
         }
         private void LostCapture(object sender, MouseEventArgs e)
         {
-            if (moving && edgeAutoHide) { EndMove(); return; }
-            bool wasMoving = moving; moving = false;
-            if (wasMoving && CanUseHost) resumeAttention();
+            if (!Object.ReferenceEquals(e.OriginalSource, surface)) return;
+            movePending = false;
+            EndMove();
         }
 
-        private void HeaderDown(object sender, MouseButtonEventArgs e)
+        internal static bool CanStartMove(DependencyObject hit, UIElement surface)
         {
-            DependencyObject hit = e.OriginalSource as DependencyObject;
-            while (hit != null && hit != header)
+            // Inspect ancestors too: a click on a template's glyph, label or track
+            // belongs to its button, scroll bar or resize handle.
+            while (hit != null)
             {
-                if (hit is ButtonBase) return;
+                if (hit == surface) return true;
+                if (hit is ButtonBase || hit is Thumb || hit is ScrollBar || hit is Slider ||
+                    hit is TextBoxBase || hit is ComboBox || hit is DatePicker) return false;
                 hit = ParentOf(hit);
             }
-            if (!CanUseHost || externallyBlocked()) return;
-            BeginMove(ScreenPointer(e));
-            if (moving) { header.CaptureMouse(); e.Handled = true; }
+            return false;
         }
-        private void HeaderMove(object sender, MouseEventArgs e)
+
+        private void SurfaceDown(object sender, MouseButtonEventArgs e)
         {
-            if (!moving || e.LeftButton != MouseButtonState.Pressed || !CanUseHost) return;
-            MoveTo(ScreenPointer(e));
-        }
-        private void HeaderUp(object sender, MouseButtonEventArgs e)
-        {
-            if (!moving) return;
-            EndMove();
-            if (header.IsMouseCaptured) header.ReleaseMouseCapture();
+            // The second press must still reach the task's double-click handler.
+            if (e.ClickCount != 1 || e.StylusDevice != null || !CanUseHost || edgeHidden ||
+                resizing || moving || externallyBlocked() || !CanStartMove(e.OriginalSource as DependencyObject, surface)) return;
+            dragStart = ScreenPointer(e);
+            if (!surface.CaptureMouse()) return;
+            movePending = true;
             e.Handled = true;
         }
+
+        private void SurfaceMove(object sender, MouseEventArgs e)
+        {
+            if (!movePending && !moving) return;
+            if (e.LeftButton != MouseButtonState.Pressed || !CanUseHost) { FinishPointerMove(); return; }
+            MoveTo(ScreenPointer(e));
+            e.Handled = true;
+        }
+
+        private void SurfaceUp(object sender, MouseButtonEventArgs e)
+        {
+            if (!movePending && !moving) return;
+            FinishPointerMove();
+            e.Handled = true;
+        }
+
+        private void FinishPointerMove()
+        {
+            movePending = false;
+            EndMove();
+            if (surface.IsMouseCaptured) surface.ReleaseMouseCapture();
+        }
+
         private Point ScreenPointer(MouseEventArgs e)
         {
             Point pixels = window.PointToScreen(e.GetPosition(window));
@@ -454,7 +531,8 @@ namespace CornerTodo
         private static Rect ToRect(PanelBounds value) { return new Rect(value.Left, value.Top, value.Width, value.Height); }
         private static Rect Clamp(Rect bounds, Rect area)
         {
-            bounds.Width = Math.Min(bounds.Width, area.Width - 16); bounds.Height = Math.Min(bounds.Height, area.Height - 16);
+            bounds.Width = Math.Min(bounds.Width, Math.Max(1, area.Width - 16));
+            bounds.Height = Math.Min(bounds.Height, Math.Max(1, area.Height - 16));
             bounds.X = Math.Max(area.Left + 8, Math.Min(bounds.Left, area.Right - bounds.Width - 8));
             bounds.Y = Math.Max(area.Top + 8, Math.Min(bounds.Top, area.Bottom - bounds.Height - 8));
             return bounds;

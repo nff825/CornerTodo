@@ -9,7 +9,6 @@ namespace CornerTodo
     {
         private readonly DataLocationHistory locationHistory;
         private bool checkedDataLocation;
-        private bool rememberAfterFirstTask;
         private bool backupEnabled;
         private DateTime? backedUpDate;
         private DateTime nextBackupAttempt;
@@ -34,7 +33,7 @@ namespace CornerTodo
 
         private void OfferExistingData()
         {
-            if (checkedDataLocation || (!store.RecoveryRequired && (locationHistory == null || !String.IsNullOrEmpty(store.LoadWarning)))) return;
+            if (checkedDataLocation || preview || (!store.RecoveryRequired && !String.IsNullOrEmpty(store.LoadWarning))) return;
             checkedDataLocation = true;
             OpenDataImport(true);
         }
@@ -46,23 +45,37 @@ namespace CornerTodo
             var migration = new DataMigrationService(currentDirectory);
             try {
                 bool recovering = store.RecoveryRequired;
-                if (automatic && !recovering && locationHistory.WasOffered(currentDirectory)) {
-                    rememberAfterFirstTask = state.Items.Count == 0 && state.RecurringRules.Count == 0;
-                    return;
+                List<MigrationDataInfo> localBackups = null;
+                if (automatic && !recovering) {
+                    // A known folder can lose both documents while retaining daily snapshots.
+                    // Do not prompt for a deliberately cleared but valid empty document.
+                    if (state.Items.Count == 0 && state.RecurringRules.Count == 0 &&
+                        !File.Exists(store.DataFilePath) && !File.Exists(store.DataFilePath + ".bak") &&
+                        Directory.Exists(Path.Combine(currentDirectory, "DailyBackups"))) {
+                        localBackups = migration.FindDailyBackups();
+                        history = localBackups.Count > 0;
+                    }
+                    if (!history) {
+                        if (locationHistory == null) return;
+                        if (locationHistory.WasOffered(currentDirectory)) {
+                            RememberActiveLocation();
+                            return;
+                        }
+                    }
                 }
                 var sources = new List<string>();
                 if (!history && locationHistory != null) {
-                    try { sources.Add(startupManager.Inspect().RegisteredDataDirectory); }
-                    catch (Exception error) { Diagnostics.Log("Import lookup of startup directory failed: " + error.Message); }
                     try { sources.Add(locationHistory.RecentDirectory()); }
                     catch (Exception error) { Diagnostics.Log("Import lookup of recent directory failed: " + error.Message); }
+                    try { sources.Add(startupManager.Inspect().RegisteredDataDirectory); }
+                    catch (Exception error) { Diagnostics.Log("Import lookup of startup directory failed: " + error.Message); }
                 }
                 // A disconnected network share can delay Shell startup. A user
                 // can still explicitly select it or open the import menu later.
                 if (automatic) sources.RemoveAll(IsNetworkLocation);
                 List<MigrationDataInfo> candidates = migration.FindCandidates(sources);
                 if (history || recovering) {
-                    try { candidates.InsertRange(0, migration.FindDailyBackups()); }
+                    try { candidates.InsertRange(0, localBackups ?? migration.FindDailyBackups()); }
                     catch (Exception error) {
                         if (history) throw;
                         Diagnostics.Log("Daily backup lookup: " + error);
@@ -76,8 +89,7 @@ namespace CornerTodo
                     if (automatic && !recovering) {
                         candidates.RemoveAll(info => current.SameDataAs(info));
                         if (candidates.Count == 0) {
-                            rememberAfterFirstTask = state.Items.Count == 0 && state.RecurringRules.Count == 0;
-                            RememberLocation(!rememberAfterFirstTask);
+                            RememberLocation(state.Items.Count != 0 || state.RecurringRules.Count != 0);
                             return;
                         }
                     }
@@ -119,7 +131,7 @@ namespace CornerTodo
             // The service has already written the snapshot and made the recovery
             // copy. Adopt it in place so all bound task commands keep one session.
             session.AdoptSavedState(result.State);
-            store.AcceptCommittedRecovery();
+            store.AcceptCommittedRecovery(result.CommittedDigest);
             panel.StatusText.Visibility = Visibility.Collapsed;
             state = session.Snapshot();
             EnsureDailyBackup();
@@ -153,11 +165,9 @@ namespace CornerTodo
             catch (UnauthorizedAccessException) { return true; }
         }
 
-        private void RememberFirstTaskIfNeeded()
+        private void RememberActiveLocation()
         {
-            if (!rememberAfterFirstTask || (state.Items.Count == 0 && state.RecurringRules.Count == 0)) return;
-            rememberAfterFirstTask = false;
-            RememberLocation(true);
+            if (state.Items.Count != 0 || state.RecurringRules.Count != 0) RememberLocation(true);
         }
 
         private void RememberLocation(bool useAsRecent)

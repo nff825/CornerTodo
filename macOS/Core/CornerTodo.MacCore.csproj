@@ -15,6 +15,7 @@
     <Compile Include="../../src/Tasks/ITodoStore.cs" Link="Shared/ITodoStore.cs" />
     <Compile Include="../../src/Tasks/TaskDraft.cs" Link="Shared/TaskDraft.cs" />
     <Compile Include="../../src/Tasks/RecurringTasks.cs" Link="Shared/RecurringTasks.cs" />
+    <Compile Include="../../src/Tasks/ChineseHolidayCalendar.cs" Link="Shared/ChineseHolidayCalendar.cs" />
     <Compile Include="../../src/Tasks/ReminderRules.cs" Link="Shared/ReminderRules.cs" />
     <Compile Include="../../src/Tasks/QuadrantRules.cs" Link="Shared/QuadrantRules.cs" />
     <Compile Include="../../src/Tasks/FileLinkRules.cs" Link="Shared/FileLinkRules.cs" />

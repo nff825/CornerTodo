@@ -145,7 +145,7 @@ internal static class OffscreenUiTests
                 progress.ToString("0.###", CultureInfo.InvariantCulture) + "; extent=" +
                 scroll.ExtentHeight.ToString("0.###", CultureInfo.InvariantCulture) + "; viewport=" +
                 scroll.ViewportHeight.ToString("0.###", CultureInfo.InvariantCulture));
-            ValidateMenuAndCollapsedState(window, state, now);
+            ValidateMenuAndCollapsedState(window);
             Assert(!Directory.Exists(isolatedData), "Preview UI unexpectedly wrote data files.");
             Assert(new WindowInteropHelper(window).Handle == IntPtr.Zero, "Offscreen checks unexpectedly created an HWND.");
         }
@@ -219,7 +219,8 @@ internal static class OffscreenUiTests
         TaskEditor expanded = new TaskEditor(new TodoItem { Text = "整理研究记录", HasDeadline = false });
         try {
             Field<CheckBox>(expanded, "useRecurrence").IsChecked = true;
-            Field<ComboBox>(expanded, "recurrenceFrequency").SelectedIndex = 1;
+            Descendants(Field<StackPanel>(expanded, "recurrenceFields")).OfType<RadioButton>()
+                .Single(button => AutomationProperties.GetName(button) == "重复方式：按周").IsChecked = true;
             CheckBox[] days = Field<CheckBox[]>(expanded, "weekDays");
             for (int index = 0; index < days.Length; index++) days[index].IsChecked = index == 1 || index == 5;
             Field<DatePicker>(expanded, "recurrenceStart").SelectedDate = now.Date.AddDays(((int)DayOfWeek.Monday - (int)now.DayOfWeek + 7) % 7);
@@ -408,7 +409,7 @@ internal static class OffscreenUiTests
         Report.AppendLine("  typography: normal/completed=15, urgent=19, overdue=21; deadlines=12/13; " + summary);
     }
 
-    private static void ValidateMenuAndCollapsedState(MainWindow window, TodoState state, DateTime now)
+    private static void ValidateMenuAndCollapsedState(MainWindow window)
     {
         ContextMenu menu = (ContextMenu)Invoke(window, "BuildMenu");
         MenuItem automatic = menu.Items.OfType<MenuItem>().Single(i => Object.Equals(i.Header, "随截止时间扩大"));
@@ -416,19 +417,24 @@ internal static class OffscreenUiTests
         automatic.IsChecked = false;
         automatic.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, automatic));
         Assert(!window.CurrentState.Settings.AutoExpand, "The automatic-growth switch did not update state.");
-        Assert(window.Panel.Grip.IsEnabled, "Manual sizing must be available when automatic growth is off.");
+        Assert(window.Panel.Grip.IsEnabled && window.Panel.LeftGrip.IsEnabled,
+            "Manual sizing must be available on both sides when automatic growth is off.");
         automatic.IsChecked = true;
         automatic.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, automatic));
         Assert(window.CurrentState.Settings.AutoExpand, "Automatic growth could not be re-enabled.");
-        Assert(window.Panel.Grip.IsEnabled == (TodoRules.Expansion(state, now) <= 0.00001),
-            "Sizing-grip availability does not reflect attention-driven growth.");
+        Assert(window.Panel.Grip.IsEnabled && window.Panel.LeftGrip.IsEnabled,
+            "Automatic growth must leave both resize grips enabled, including on overdue tasks.");
         Invoke(window, "TogglePanel");
         Assert(window.CurrentState.Settings.Collapsed, "Collapsed state was not saved in the UI model.");
         Assert(window.Panel.Scroll.Visibility == Visibility.Collapsed, "Collapsed panel still displays its task list.");
         Assert(window.Panel.AddButton.Visibility == Visibility.Collapsed, "Collapsed panel still displays its add button.");
+        Assert(window.Panel.Grip.Visibility == Visibility.Collapsed && window.Panel.LeftGrip.Visibility == Visibility.Collapsed,
+            "Collapsed panel still displays a resize grip.");
         Assert(window.Panel.DateText.Text.Contains("6小时内"), "Collapsed header lacks its attention summary.");
         Invoke(window, "TogglePanel");
         Assert(!window.CurrentState.Settings.Collapsed, "Collapsed panel could not be expanded.");
+        Assert(window.Panel.Grip.Visibility == Visibility.Visible && window.Panel.LeftGrip.Visibility == Visibility.Visible &&
+            window.Panel.Grip.IsEnabled && window.Panel.LeftGrip.IsEnabled, "Expanding did not restore both resize grips.");
         Report.AppendLine("  interaction state: auto off/on and collapse/expand passed without showing UI.");
     }
 

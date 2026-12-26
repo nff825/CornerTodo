@@ -18,6 +18,7 @@ namespace CornerTodo
         public Action RevealFromEdge { get; set; }
         public Action ToggleCompletedSection { get; set; }
         public Func<TodoItem, bool, bool> SetCompleted { get; set; }
+        public Action<TodoItem, FrameworkElement> EditProgress { get; set; }
         public Action<TodoItem> Edit { get; set; }
         public Action<TodoItem> EditNotes { get; set; }
         public Action<TodoItem, FrameworkElement> OpenFiles { get; set; }
@@ -33,6 +34,9 @@ namespace CornerTodo
     internal sealed class TodoPanelView
     {
         private readonly TaskListView taskList;
+        private readonly StackPanel overview = new StackPanel();
+        private readonly StackPanel mini = new StackPanel { Margin = new Thickness(0, 6, 0, 0) };
+        private readonly Action openList;
         private readonly TextBlock edgePending;
         private readonly TextBlock edgeOverdue;
         private readonly Border edgeSeparator;
@@ -65,7 +69,8 @@ namespace CornerTodo
             Root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            Header = new Grid { Margin = new Thickness(0, 0, 0, 14), Background = Brushes.Transparent };
+            // Keep a usable drag target on a per-pixel window even at 100% background transparency.
+            Header = new Grid { Margin = new Thickness(0, 0, 0, 14), Background = Theme.Brush("#01000000") };
             Header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             Header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var titles = new StackPanel();
@@ -86,6 +91,9 @@ namespace CornerTodo
                 VerticalAlignment = VerticalAlignment.Top };
             Grid.SetColumn(ToolbarSurface, 1); Header.Children.Add(ToolbarSurface);
             Root.Children.Add(Header);
+            openList = actions.ToggleCollapsed;
+            overview.Visibility = Visibility.Collapsed;
+            Grid.SetRow(overview, 1); Root.Children.Add(overview);
             taskList = new TaskListView(actions);
             Scroll = new ScrollViewer { Content = taskList.List, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, PanningMode = PanningMode.VerticalOnly,
@@ -116,6 +124,7 @@ namespace CornerTodo
             edgeOverdue = Theme.Text("逾期 0", 10, Palette.Muted); edgeOverdue.HorizontalAlignment = HorizontalAlignment.Center;
             edgeContent.Children.Add(edgeLabel); edgeContent.Children.Add(edgePending);
             edgeContent.Children.Add(edgeSeparator); edgeContent.Children.Add(edgeOverdue);
+            mini.Visibility = Visibility.Collapsed; edgeContent.Children.Add(mini);
             EdgeButton = new Button { Content = edgeContent, Padding = new Thickness(1, 7, 1, 7),
                 HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
                 Cursor = Cursors.Hand, Focusable = false, Style = Palette.ButtonStyle };
@@ -166,6 +175,12 @@ namespace CornerTodo
             edgeOverdue.Text = "逾期 " + overdue.ToString(CultureInfo.InvariantCulture);
             edgeOverdue.Foreground = overdue > 0 ? Palette.Warning : urgent > 0 ? Palette.Urgent : Palette.Muted;
             string edgeSummary = "未完成 " + pending + " 项，其中逾期 " + overdue + " 项；点击展开待办";
+            bool showOverview = collapsed && state.Settings.QuadrantOverview;
+            TitleText.Text = showOverview ? "四象限进度" : "待办清单";
+            if (showOverview && showSummary) DateText.Text = "未完成 " + pending + " 项 · " + overdueLabel;
+            mini.Visibility = state.Settings.QuadrantOverview ? Visibility.Visible : Visibility.Collapsed;
+            if (state.Settings.QuadrantOverview)
+                edgeSummary += "\n" + ProgressView.Overview(overview, mini, state, now, Palette, openList);
             EdgeButton.ToolTip = edgeSummary;
             AutomationProperties.SetName(EdgeButton, edgeSummary);
         }
@@ -187,6 +202,7 @@ namespace CornerTodo
         private void ApplyPalette(AppearanceSettings appearance)
         {
             Palette = new PanelPalette(appearance);
+            overview.Tag = null;
             Surface.Background = edgeHidden ? Palette.CapsuleBackground : Palette.Background;
             Surface.BorderBrush = Palette.Separator;
             TitleText.Foreground = Palette.Ink;
@@ -209,10 +225,11 @@ namespace CornerTodo
         {
             bool collapsed = state.Settings.Collapsed;
             Scroll.Visibility = AddButton.Visibility = Grip.Visibility = LeftGrip.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
-            Grip.IsEnabled = LeftGrip.IsEnabled = !state.Settings.EffectiveAutoExpand || TodoRules.Expansion(state, now) <= 0.00001;
-            Grip.Opacity = LeftGrip.Opacity = Grip.IsEnabled ? 1 : 0.3;
-            Grip.ToolTip = Grip.IsEnabled ? "调整常态大小" : "当前按截止时间扩大；关闭自动扩展后可调整常态大小";
-            LeftGrip.ToolTip = LeftGrip.IsEnabled ? "向左拖宽，右边缘保持不动" : Grip.ToolTip;
+            overview.Visibility = collapsed && state.Settings.QuadrantOverview ? Visibility.Visible : Visibility.Collapsed;
+            bool enlarged = state.Settings.EffectiveAutoExpand && TodoRules.Expansion(state, now) > 0;
+            string sizeHint = enlarged ? "本轮自动扩大期间使用手动大小，关闭「随截止时间扩大」可调整常态大小" : "调整常态大小";
+            Grip.ToolTip = "向左上拖动可缩小，左边缘保持不动。" + sizeHint;
+            LeftGrip.ToolTip = "向右上拖动可缩小，右边缘保持不动。" + sizeHint;
             CollapseButton.Content = collapsed ? "⌄" : "⌃"; CollapseButton.ToolTip = collapsed ? "展开面板" : "收起面板";
             AutomationProperties.SetName(CollapseButton, collapsed ? "展开面板" : "收起面板");
         }

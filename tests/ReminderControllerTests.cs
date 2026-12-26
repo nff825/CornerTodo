@@ -186,7 +186,7 @@ internal static class ReminderControllerTests
             Items = items; ViewAction = view; CompleteAction = complete; dismissed = close; Visible = true;
         }
         public void Hide() { Visible = false; } public void Clear() { Visible = false; Items = new List<TodoItem>(); }
-        public void ShowError(string text) { Error = text; } public void Dispose() { Disposed = true; Clear(); }
+        public void ShowError(TodoItem notification, string text) { Error = text; } public void Dispose() { Disposed = true; Clear(); }
         internal void View() { ViewAction(Items[0]); } internal void Complete() { CompleteAction(Items[0]); }
         internal void UserDismiss() { Visible = false; dismissed(); }
     }

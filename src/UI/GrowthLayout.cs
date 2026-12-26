@@ -45,9 +45,9 @@ namespace CornerTodo
         /// progress is clamped to [0,1] (NaN means zero). The baseline is limited
         /// to 320x280 or the available maximum, whichever is smaller. Collapsing
         /// uses the normalized baseline width and an 88-DIP height, regardless of
-        /// progress. Near the left/bottom edge, dimensions shrink before moving
-        /// an otherwise valid anchor. An anchor with no positive available space
-        /// is moved just far enough to leave one DIP, or less in a tiny work area.
+        /// progress. Keep at least the normalized ordinary size visible, moving
+        /// an anchor only as far as needed. Growth beyond it is constrained by
+        /// the remaining space. A folded panel can still sit at the bottom.
         ///
         /// Work areas at most 16 DIPs wide/high cannot fit two 8-DIP margins and
         /// positive content, so that dimension uses quarter-size margins.
@@ -85,12 +85,10 @@ namespace CornerTodo
             double desiredHeight = collapsed ? Math.Min(CollapsedHeight, maxHeight) :
                 baselineHeight + (maxHeight - baselineHeight) * amount;
 
-            double minimumAnchorWidth = Math.Min(1, usableWidth);
-            double minimumAnchorHeight = Math.Min(1, usableHeight);
             double right = Clamp(NaNOr(anchorRight, usableRight),
-                usableLeft + minimumAnchorWidth, usableRight);
+                usableLeft + baselineWidth, usableRight);
             double top = Clamp(NaNOr(anchorTop, usableTop),
-                usableTop, usableBottom - minimumAnchorHeight);
+                usableTop, usableBottom - (collapsed ? desiredHeight : baselineHeight));
 
             double width = Math.Min(desiredWidth, right - usableLeft);
             double height = Math.Min(desiredHeight, usableBottom - top);

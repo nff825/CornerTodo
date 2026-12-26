@@ -88,6 +88,7 @@ namespace CornerTodo
                 SetCompleted = delegate(TodoItem item, bool completed) {
                     return Execute(delegate { session.SetCompleted(item.Id, completed); }, "保存失败，修改尚未保存。", true);
                 },
+                EditProgress = EditProgress,
                 Edit = Edit, EditNotes = delegate(TodoItem item) { EditTask(item, true); },
                 OpenFiles = OpenFileLinks,
                 SetSortMode = delegate(TaskSortMode mode) {
@@ -102,7 +103,7 @@ namespace CornerTodo
             rowFileDrop = new TaskRowFileDrop(this, panel,
                 delegate { return !disposed && !HostLost && !dialogOpen && !menuOpen && !applicationInteraction.IsBusy; },
                 AddDroppedFileLinks, ShowStatus);
-            interaction = new PanelController(this, panel.Header, panel.Grip, panelHost ?? new DesktopPanelHost(this),
+            interaction = new PanelController(this, panel.Surface, panel.Grip, panelHost ?? new DesktopPanelHost(this),
                 delegate { return menuOpen || dialogOpen || applicationInteraction.IsBusy || rowFileDrop.IsActive; },
                 delegate { return HostLost; }, ScheduleSave, ResumeAttention, panelClock ?? delegate { return DateTime.UtcNow; }, panel.LeftGrip);
             interaction.EdgeHiddenChanged += EdgeHiddenChanged;
@@ -198,7 +199,7 @@ namespace CornerTodo
         {
             if (disposed || HostLost) return;
             EnsureDailyBackup();
-            if (!InteractionBlocked) {
+            if (!interaction.IsInputActive) {
                 ProcessRecurrences(offerMissed);
                 if (deferredRender) { Render(); return; }
             }
@@ -276,12 +277,39 @@ namespace CornerTodo
                 catch (Exception error) { ShowStatus("显示方式未保存，恢复窗口显示时发生错误：" + error.Message); }
                 return false;
             }
+            interaction.ClearTemporarySize();
             panel.StatusText.Visibility = Visibility.Collapsed;
             Render();
             // Use the saved ordinary-size baseline, never the currently enlarged
             // rectangle or edge capsule, when changing the display layer.
             UpdateExpansion(true, true);
             return true;
+        }
+
+        private MenuItem ProgressMenu()
+        {
+            var menu = new MenuItem { Header = "进度显示" };
+            string[] labels = { "自动（优先显示完成进度）", "仅显示时间进度", "仅显示完成进度", "同时显示两种进度", "隐藏清单进度条" };
+            foreach (ProgressDisplay mode in Enum.GetValues(typeof(ProgressDisplay))) {
+                var option = new MenuItem { Header = labels[(int)mode], IsCheckable = true, Tag = mode };
+                option.Click += delegate {
+                    Execute(delegate { session.SetProgressDisplay(mode, state.Settings.QuadrantOverview); }, "进度显示方式未保存。", true);
+                };
+                menu.Items.Add(option);
+            }
+            menu.Items.Add(new Separator());
+            var summary = new MenuItem { Header = "收起时显示四象限进度", IsCheckable = true,
+                ToolTip = "面板收起和贴边时，按象限显示已跟踪的未完成任务平均进度。" };
+            summary.Click += delegate {
+                if (Execute(delegate { session.SetProgressDisplay(state.Settings.ProgressMode, !state.Settings.QuadrantOverview); },
+                    "四象限进度设置未保存。", true)) UpdateExpansion(true, true);
+            };
+            menu.Items.Add(summary);
+            menu.SubmenuOpened += delegate {
+                foreach (var child in menu.Items.OfType<MenuItem>())
+                    child.IsChecked = child == summary ? state.Settings.QuadrantOverview : Object.Equals(child.Tag, state.Settings.ProgressMode);
+            };
+            return menu;
         }
 
         private ContextMenu BuildMenu()
@@ -317,6 +345,7 @@ namespace CornerTodo
             }; menu.Items.Add(showCompleted);
             menu.Items.Add(new Separator());
             var appearance = new MenuItem { Header = "外观设置…" }; appearance.Click += delegate { EditAppearance(); }; menu.Items.Add(appearance);
+            menu.Items.Add(ProgressMenu());
             var readable = new MenuItem { Header = "恢复清晰浅色" };
             readable.Click += delegate {
                 AppearanceSettings current = AppearanceSettings.Normalize(state.Settings.Appearance);
@@ -355,7 +384,7 @@ namespace CornerTodo
             menu.Items.Add(loginStartup);
             var reset = new MenuItem { Header = "恢复右上角位置" }; reset.Click += delegate { ResetPosition(); }; menu.Items.Add(reset);
             var help = new MenuItem { Header = "使用说明" }; help.Click += delegate {
-                ShowModal("点击圆圈切换完成状态；双击事项或右键编辑。\n有备注的事项显示备注图标，点击即可查看或修改。\n具体时刻可分别点选小时和分钟，也支持键盘输入，使用24小时制。\n细线表示已用时间，鼠标悬停可看百分比；满格表示到期，不代表完成。\n优先级可选高、中、低；列表顶部可切换截止时间优先或优先级优先。\n显示方式默认仅在桌面，可从菜单自行开启悬浮在其他窗口上方。\n桌面与悬浮分别保存‘随截止时间扩大’设置，悬浮默认以常态尺寸显示。\n拖动面板顶部空白处调整位置；关闭当前模式的自动扩大后，可调整常态大小。\n贴边自动收起默认关闭：开启后拖至主屏右侧，鼠标离开后收起。\n点击胶囊展开；编辑或菜单打开时不收起；拖离边缘可取消贴边。\n胶囊沿用当前显示方式；收起期间到期不会自动弹出。\n可通过‘恢复右上角位置’或再次双击程序找回，保持已选显示方式。\n紧急事项：距截止不超过6小时；开启自动扩大时，逾期事项展开保持最大面板。\n自动扩展以右上角为锚点，最大占桌面宽度的一半、高度约72%。\n仅日期的事项到当天结束后才逾期。\n开机自启默认关闭，可在菜单自行开启，仅当前账号登录后启动。\n退出仅关闭本次运行；移动程序后请更新自启位置。\n\n数据自动保存在：\n" + store.DataFilePath, "桌面待办", MessageBoxButton.OK, MessageBoxImage.Information, MessageBoxResult.OK);
+                ShowModal("点击圆圈切换完成状态；双击事项或右键编辑。\n有备注的事项显示备注图标，点击即可查看或修改。\n具体时刻可分别点选小时和分钟，也支持键盘输入，使用24小时制。\n时间条到期满格。开启「跟踪完成进度」后可点完成条或百分比，输入数字或拖动滑块。回车保存，Esc 取消。\n「进度显示」可切换进度条或开启收起时的四象限进度。\n优先级可选高、中、低；列表顶部可切换截止时间优先或优先级优先。\n显示方式默认仅在桌面，可从菜单自行开启悬浮在其他窗口上方。\n桌面与悬浮分别保存‘随截止时间扩大’设置，悬浮默认以常态尺寸显示。\n拖动面板空白处移动，拖动下方两角调整大小。自动扩大时仅调整本轮大小，关闭「随截止时间扩大」后可调整常态大小。\n贴边自动收起默认关闭：开启后拖至主屏右侧，鼠标离开后收起。\n点击胶囊展开；编辑或菜单打开时不收起；拖离边缘可取消贴边。\n胶囊沿用当前显示方式；收起期间到期不会自动弹出。\n可通过‘恢复右上角位置’或再次双击程序找回，保持已选显示方式。\n紧急事项：距截止不超过6小时；开启自动扩大时，逾期默认放大至上限，可手动缩小。\n自动扩展以右上角为锚点，最大占桌面宽度的一半、高度约72%。\n仅日期的事项到当天结束后才逾期。\n开机自启默认关闭，可在菜单自行开启，仅当前账号登录后启动。\n退出仅关闭本次运行；移动程序后请更新自启位置。\n\n数据自动保存在：\n" + store.DataFilePath, "桌面待办", MessageBoxButton.OK, MessageBoxImage.Information, MessageBoxResult.OK);
             }; menu.Items.Add(help);
             menu.Items.Add(new Separator()); var quit = new MenuItem { Header = "退出待办" }; quit.Click += delegate { applicationInteraction.RequestExit(); }; menu.Items.Add(quit);
             TrackMenu(menu); return menu;
@@ -480,25 +509,53 @@ namespace CornerTodo
                     return TrySaveFileLinks(current.Id, links);
                 }, fileLinkService);
                 files.Refresh(current, appearancePreview ?? state.Settings.Appearance);
-                Rect area = DesktopHost.WorkArea(parent ?? this);
-                FitWindowToWorkArea(files, area);
-                Rect target = DesktopHost.GetBounds(parent ?? this);
-                if (anchor != null && anchor.IsVisible) {
-                    PresentationSource source = PresentationSource.FromVisual(anchor);
-                    if (source != null && source.CompositionTarget != null) {
-                        Matrix fromDevice = source.CompositionTarget.TransformFromDevice;
-                        target = new Rect(fromDevice.Transform(anchor.PointToScreen(new Point(0, 0))),
-                            fromDevice.Transform(anchor.PointToScreen(new Point(anchor.ActualWidth, anchor.ActualHeight))));
-                    }
-                }
-                PositionFileLinks(files, area, target);
+                PlaceByRow(files, anchor, parent ?? this);
                 using (applicationInteraction.EnterModal()) ShowChildDialog(files, parent);
             }
             catch (Exception error) { ShowStatus("未能打开相关文件。" + error.Message); }
             finally { applicationInteraction.EditorOpen = false; ResumeAttention(); }
         }
 
-        internal static void PositionFileLinks(Window child, Rect area, Rect anchor)
+        private void EditProgress(TodoItem item, FrameworkElement anchor)
+        {
+            if (disposed || HostLost || applicationInteraction.IsBusy || item == null) return;
+            if (store.RecoveryRequired) { OpenDataImport(false); return; }
+            TodoItem current = state.Items.FirstOrDefault(candidate => candidate.Id == item.Id);
+            if (current == null || current.IsCompleted || !current.Progress.HasValue) return;
+            interaction.StopAnimation();
+            try {
+                using (applicationInteraction.EnterModal()) {
+                    RevealFromEdge();
+                    var editor = new ProgressEditor(current, delegate(int value) {
+                        return Execute(delegate { session.SetProgress(current.Id, value); }, "进度未保存，请重试。", false);
+                    });
+                    PlaceByRow(editor, anchor, this);
+                    if (ShowChildDialog(editor) == true) {
+                        panel.StatusText.Visibility = Visibility.Collapsed;
+                        Render();
+                    }
+                }
+            }
+            finally { ResumeAttention(); }
+        }
+
+        private static void PlaceByRow(Window child, FrameworkElement anchor, Window parent)
+        {
+            Rect area = DesktopHost.WorkArea(parent);
+            FitWindowToWorkArea(child, area);
+            Rect target = DesktopHost.GetBounds(parent);
+            if (anchor != null && anchor.IsVisible) {
+                PresentationSource source = PresentationSource.FromVisual(anchor);
+                if (source != null && source.CompositionTarget != null) {
+                    Matrix fromDevice = source.CompositionTarget.TransformFromDevice;
+                    target = new Rect(fromDevice.Transform(anchor.PointToScreen(new Point(0, 0))),
+                        fromDevice.Transform(anchor.PointToScreen(new Point(anchor.ActualWidth, anchor.ActualHeight))));
+                }
+            }
+            PositionByRow(child, area, target);
+        }
+
+        internal static void PositionByRow(Window child, Rect area, Rect anchor)
         {
             child.WindowStartupLocation = WindowStartupLocation.Manual;
             double left = anchor.Right - child.Width;
@@ -625,7 +682,7 @@ namespace CornerTodo
             if (rule.IsStopped) { ShowStatus("此规则已经停止，已有事项仍可单独编辑。"); return; }
             if (session.GetRecurrenceSummary(id).MissedCount > 0) {
                 if (ShowModal("这条规则还有未处理的遗漏周期。请先处理遗漏，再修改后续规则，避免长时间编辑后才被要求返回。\n\n现在打开遗漏周期处理？", "先处理此规则的遗漏周期", MessageBoxButton.YesNo, MessageBoxImage.Information, MessageBoxResult.Yes) == MessageBoxResult.Yes)
-                    ResolveMissedRecurrences(nested);
+                    ResolveMissedRecurrences(nested, id);
                 if (session.GetRecurrenceSummary(id).MissedCount > 0) return;
                 rule = session.GetRecurringRule(id);
             }
@@ -633,6 +690,8 @@ namespace CornerTodo
             applicationInteraction.EditorOpen = true; interaction.StopAnimation(); RevealFromEdge();
             try {
                 var template = new TodoItem { Id = rule.Id, Text = rule.Text, Notes = rule.Notes, Priority = rule.Priority, IsImportant = rule.IsImportant,
+                    PlannedStart = rule.HasPlannedStart ? (DateTime?)rule.Recurrence.StartDate.AddTicks(rule.StartTimeTicks) : null,
+                    HasStartTime = rule.HasStartTime, Progress = rule.TrackProgress ? (int?)0 : null,
                     FileLinks = FileLinkRules.Copy(rule.FileLinks),
                     HasDeadline = rule.HasDeadline, HasTime = rule.HasTime,
                     ReminderEnabled = rule.ReminderEnabled, ReminderMinutesBefore = rule.ReminderMinutesBefore,
@@ -648,7 +707,7 @@ namespace CornerTodo
                     bool saved = TrySaveRecurringRule(id, draft, out saveError);
                     if (!saved && session.GetRecurrenceSummary(id).MissedCount > 0) {
                         editor.RecoverRecurrenceHistory = delegate {
-                            ResolveMissedRecurrences(true);
+                            ResolveMissedRecurrences(true, id);
                             return session.GetRecurrenceSummary(id).MissedCount == 0;
                         };
                     }
@@ -693,48 +752,48 @@ namespace CornerTodo
             if (disposed || recurrenceOperation != null) return;
             recurrenceOperation = Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(delegate {
                 recurrenceOperation = null;
-                if (disposed || HostLost || InteractionBlocked || applicationInteraction.IsBusy) return;
                 ProcessRecurrences(true);
             }));
         }
 
         internal int ProcessRecurrences(bool offerMissed)
         {
-            if (disposed || HostLost || InteractionBlocked || applicationInteraction.IsBusy || state.RecurringRules.Count == 0) return 0;
+            if (disposed || HostLost || interaction.IsInputActive || state.RecurringRules.Count == 0) return 0;
             int generated = 0;
             if (!Execute(delegate { generated = session.GenerateCurrentRecurrences(); }, "重复事项未生成，可稍后重试。", false)) return 0;
             if (generated > 0) { Render(); ShowStatus("已按计划生成 " + generated + " 项重复事项。"); }
             RecurrenceSummary summary = session.GetRecurrenceSummary();
             if (summary.MissedCount > 0) {
                 ShowStatus("有 " + summary.MissedCount + " 期重复计划待处理，可从“⋯ → 处理遗漏周期”选择补建或跳过。");
-                if (offerMissed && !missedRecurrencesOffered) { missedRecurrencesOffered = true; ResolveMissedRecurrences(false); }
+                if (offerMissed && !InteractionBlocked && !missedRecurrencesOffered) { missedRecurrencesOffered = true; ResolveMissedRecurrences(false); }
             }
             return generated;
         }
 
-        private void ResolveMissedRecurrences(bool nested)
+        private void ResolveMissedRecurrences(bool nested, string ruleId = null)
         {
             if (disposed || (!nested && applicationInteraction.IsBusy)) return;
             bool previousEditor = applicationInteraction.EditorOpen;
             applicationInteraction.EditorOpen = true; interaction.StopAnimation(); RevealFromEdge();
             try {
-                RecurrenceSummary summary = session.GetRecurrenceSummary();
+                RecurrenceSummary summary = session.GetRecurrenceSummary(ruleId);
                 if (summary.TotalCount == 0) { ShowStatus("当前没有待处理的遗漏周期。"); return; }
                 if (summary.MissedCount == 0) {
                     int currentCount = 0;
-                    if (Execute(delegate { currentCount = session.GenerateCurrentRecurrences(); }, "当期事项未生成，可稍后重试。", true))
+                    if (Execute(delegate { currentCount = session.GenerateCurrentRecurrences(ruleId); }, "当期事项未生成，可稍后重试。", true))
                         ShowStatus("已按计划生成 " + currentCount + " 项当期事项。");
                     return;
                 }
                 int generated = 0;
                 var dialog = new RecurrenceCatchUpWindow(summary.MissedCount, summary.DueTodayCount, delegate(bool include) {
-                    return Execute(delegate { generated = session.ResolveMissedRecurrences(include); }, "遗漏周期未保存，仍可重试。", false);
-                });
+                    return Execute(delegate { generated = session.ResolveMissedRecurrences(include, ruleId); }, "遗漏周期未保存，仍可重试。", false);
+                }, ruleId != null);
                 FitPanelDialog(dialog);
                 if (ShowChildDialog(dialog) == true) {
                     state = session.Snapshot(); Render();
-                    long remaining = session.GetRecurrenceSummary().MissedCount;
-                    ShowStatus("已生成 " + generated + " 项。" + (remaining > 0 ? "仍有 " + remaining + " 期遗漏，可继续处理。" : "遗漏周期已处理。"));
+                    long remaining = session.GetRecurrenceSummary(ruleId).MissedCount;
+                    ShowStatus((ruleId == null ? "" : "此规则") + "已生成 " + generated + " 项。" +
+                        (remaining > 0 ? "仍有 " + remaining + " 期遗漏，可继续处理。" : "遗漏周期已处理。"));
                 }
             }
             finally { applicationInteraction.EditorOpen = previousEditor; if (!nested) ResumeAttention(); }
@@ -803,7 +862,7 @@ namespace CornerTodo
             catch (Exception ex) { ShowStatus(failureMessage + ex.Message); return false; }
             if (!render && session.Revision == before) return true;
             state = session.Snapshot();
-            RememberFirstTaskIfNeeded();
+            if (session.Revision != before) RememberActiveLocation();
             if (render) { panel.StatusText.Visibility = Visibility.Collapsed; Render(); }
             else if (reminders != null) reminders.Refresh();
             EnsureDailyBackup();
@@ -879,6 +938,7 @@ namespace CornerTodo
 
         private void UpdateExpansion(bool immediate, bool allowDuringInteraction)
         {
+            interaction.ShowOverview = state.Settings.QuadrantOverview;
             interaction.UpdateExpansion(GrowthProgress(), state.Settings.Collapsed, immediate, allowDuringInteraction);
         }
 

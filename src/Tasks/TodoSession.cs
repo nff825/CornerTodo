@@ -39,7 +39,30 @@ namespace CornerTodo
                 throw new NotSupportedException("无法读取此版本的待办数据：" + state.Version + "。请使用支持该数据版本的程序。");
             current = TodoStateCopy.Copy(state);
             current.Version = TodoState.CurrentVersion;
+            NormalizeConvertedPeriods(current, RecurringTasks.LocalDate(now()));
             Revision++;
+        }
+
+        private static void NormalizeConvertedPeriods(TodoState state, DateTime today)
+        {
+            // Before 1.18.3 a converted item advanced the cursor to its first date,
+            // even if that date was in the future. Repair only the owned snapshot.
+            if (!state.RecurringRules.Any(rule => rule.ProcessedThrough > today)) return;
+            var items = state.Items.Where(item => item.OccurrenceDate > today).ToLookup(item => item.RecurringRuleId);
+            foreach (var rule in state.RecurringRules) {
+                if (!rule.ProcessedThrough.HasValue || rule.ProcessedThrough.Value <= today ||
+                    rule.PreparedOccurrences.Count >= RecurringTasks.MaximumPreparedOccurrences) continue;
+                DateTime first = rule.ProcessedThrough.Value;
+                var periods = items[rule.Id];
+                // A clock rollback can also produce a future cursor. Preserve genuine
+                // scheduler history, including deletions before an unrelated cursor.
+                if (periods.Any(item => item.OccurrenceDate < first)) continue;
+                TodoItem converted = periods.FirstOrDefault(item => item.OccurrenceDate == first);
+                if (converted == null ? RecurringTasks.NextOnOrAfter(rule, rule.Recurrence.StartDate) != first
+                                      : converted.Id == OccurrenceId(rule, first)) continue;
+                rule.ProcessedThrough = today;
+                rule.PreparedOccurrences.Add(first);
+            }
         }
 
         public TodoState Snapshot()
@@ -68,6 +91,7 @@ namespace CornerTodo
                 CreatedAt = savedAt, DeadlineSetAt = input.HasDeadline ? (DateTime?)savedAt : null
             };
             ApplyReminder(item, input.ReminderEnabled, input.ReminderMinutesBefore, savedAt, null);
+            ApplyPlan(item, input, savedAt);
             var next = Snapshot();
             next.Items.Add(item);
             Commit(next);
@@ -98,31 +122,41 @@ namespace CornerTodo
                 // start date. Keep historical and unshifted timestamps intact.
                 if (!item.IsCompleted && item.HasDeadline && first.Value != rule.Recurrence.StartDate)
                     item.DueDate = RecurringTasks.OccurrenceDeadline(rule, first.Value);
+                if (!item.IsCompleted && rule.HasPlannedStart) input.PlannedStart = first.Value.AddTicks(rule.StartTimeTicks);
                 item.RepeatLabel = RecurringTasks.Label(rule.Recurrence);
-                // The existing task consumes only this occurrence, not uncreated history.
-                rule.ProcessedThrough = first.Value;
+                // A future first occurrence is already present, but earlier dates
+                // can still be added by a later edit of the schedule.
+                DateTime today = RecurringTasks.LocalDate(savedAt);
+                if (first.Value > today) {
+                    rule.ProcessedThrough = today;
+                    rule.PreparedOccurrences.Add(first.Value);
+                } else rule.ProcessedThrough = first.Value;
                 next.RecurringRules.Add(rule);
             }
             if (!item.HasDeadline) item.DeadlineSetAt = null;
             else if (!previouslyScheduled || TodoRules.Deadline(item) != previousDeadline) item.DeadlineSetAt = savedAt;
             ApplyReminder(item, input.ReminderEnabled, input.ReminderMinutesBefore, savedAt, current.Items[index]);
+            ApplyPlan(item, input, savedAt);
             Commit(next);
         }
 
         public RecurrenceSummary GetRecurrenceSummary()
         {
-            DateTime today = RecurringTasks.LocalDate(now());
-            var summary = new RecurrenceSummary();
-            foreach (RecurringTaskRule rule in current.RecurringRules) AddRecurrenceSummary(summary, rule, today);
-            return summary;
+            return GetRecurrenceSummary(null);
         }
 
         public RecurrenceSummary GetRecurrenceSummary(string ruleId)
         {
-            RecurringTaskRule rule = FindRule(current, ruleId);
+            DateTime today = RecurringTasks.LocalDate(now());
             var summary = new RecurrenceSummary();
-            AddRecurrenceSummary(summary, rule, RecurringTasks.LocalDate(now()));
+            foreach (RecurringTaskRule rule in RulesInScope(current, ruleId)) AddRecurrenceSummary(summary, rule, today);
             return summary;
+        }
+
+        private static IEnumerable<RecurringTaskRule> RulesInScope(TodoState state, string ruleId)
+        {
+            if (ruleId == null) return state.RecurringRules;
+            return new[] { FindRule(state, ruleId) };
         }
 
         private static void AddRecurrenceSummary(RecurrenceSummary summary, RecurringTaskRule rule, DateTime today)
@@ -137,12 +171,17 @@ namespace CornerTodo
         /// <summary>Only generates a current occurrence when that rule has no unresolved past periods.</summary>
         public int GenerateCurrentRecurrences()
         {
+            return GenerateCurrentRecurrences(null);
+        }
+
+        public int GenerateCurrentRecurrences(string ruleId)
+        {
             DateTime stamp = now();
             DateTime today = RecurringTasks.LocalDate(stamp);
-            if (!current.RecurringRules.Any(rule => CanGenerateToday(rule, today))) return 0;
+            if (!RulesInScope(current, ruleId).Any(rule => CanGenerateToday(rule, today))) return 0;
             TodoState next = Snapshot();
             int count = 0;
-            foreach (RecurringTaskRule rule in next.RecurringRules) {
+            foreach (RecurringTaskRule rule in RulesInScope(next, ruleId)) {
                 if (count >= RecurringTasks.MaximumBatchSize) break;
                 TodoItem item = GenerateToday(next, rule, stamp);
                 if (item != null) count++;
@@ -154,10 +193,15 @@ namespace CornerTodo
         /// <summary>User acknowledgement: include missed periods, or skip them and generate only today.</summary>
         public int ResolveMissedRecurrences(bool includeMissed)
         {
+            return ResolveMissedRecurrences(includeMissed, null);
+        }
+
+        public int ResolveMissedRecurrences(bool includeMissed, string ruleId)
+        {
             DateTime stamp = now(), today = RecurringTasks.LocalDate(stamp);
             TodoState next = Snapshot();
             int generated = 0, processed = 0;
-            foreach (RecurringTaskRule rule in next.RecurringRules) {
+            foreach (RecurringTaskRule rule in RulesInScope(next, ruleId)) {
                 if (processed >= RecurringTasks.MaximumBatchSize) break;
                 if (rule.IsPaused || rule.IsStopped) continue;
                 DateTime? from = RecurringTasks.PendingStart(rule);
@@ -201,8 +245,7 @@ namespace CornerTodo
             // A current period belongs to the old rule even if a timer has not run yet.
             GenerateToday(next, originalRule, stamp);
             updated.IsPaused = originalRule.IsPaused;
-            updated.ProcessedThrough = Later(originalRule.ProcessedThrough, RecurringTasks.LocalDate(stamp));
-            updated.PreparedOccurrences = originalRule.PreparedOccurrences.Where(date => date > updated.ProcessedThrough.Value).ToList();
+            RecurringTasks.ApplyFutureEditHistory(updated, originalRule, RecurringTasks.LocalDate(stamp));
             if (updated.ReminderEnabled && originalRule.ReminderEnabled && updated.ReminderMinutesBefore == originalRule.ReminderMinutesBefore &&
                 updated.DeadlineOffsetDays == originalRule.DeadlineOffsetDays && updated.DeadlineTimeTicks == originalRule.DeadlineTimeTicks &&
                 SameRecurrenceSchedule(updated.Recurrence, originalRule.Recurrence))
@@ -214,6 +257,7 @@ namespace CornerTodo
         private static bool SameRecurrenceSchedule(RecurrenceOptions first, RecurrenceOptions second)
         {
             if (first.Frequency != second.Frequency || first.StartDate != second.StartDate) return false;
+            if (first.Workdays != second.Workdays || first.WeekdaysOnly != second.WeekdaysOnly) return false;
             if (first.Frequency == RecurrenceFrequency.Daily) return first.IntervalDays == second.IntervalDays;
             if (first.Frequency == RecurrenceFrequency.SelectedDates) return first.SelectedDates.SequenceEqual(second.SelectedDates);
             if (first.Frequency == RecurrenceFrequency.Weekly) return first.WeekDays == second.WeekDays;
@@ -279,7 +323,12 @@ namespace CornerTodo
             DateTime localDue = input.DueDate.Kind == DateTimeKind.Utc ? input.DueDate.ToLocalTime() : input.DueDate;
             int offset = input.HasDeadline ? (int)(localDue.Date - options.StartDate.Date).TotalDays : 0;
             if (offset < 0) throw new ArgumentException("重复事项的截止日期不能早于开始日期。");
+            if (input.PlannedStart.HasValue && RecurringTasks.LocalDate(input.PlannedStart.Value) != options.StartDate)
+                throw new ArgumentException("重复任务将按每期生成日期开始，请核对开始日期。");
             var rule = new RecurringTaskRule { Id = id, Text = input.Text, Notes = input.Notes, Priority = input.Priority,
+                TrackProgress = input.Progress.HasValue, HasPlannedStart = input.PlannedStart.HasValue,
+                HasStartTime = input.HasStartTime, StartTimeTicks = input.HasStartTime ?
+                    (input.PlannedStart.Value.Kind == DateTimeKind.Utc ? input.PlannedStart.Value.ToLocalTime() : input.PlannedStart.Value).TimeOfDay.Ticks : 0,
                 FileLinks = FileLinkRules.Copy(input.FileLinks),
                 IsImportant = input.IsImportant,
                 HasDeadline = input.HasDeadline, HasTime = input.HasTime, DeadlineOffsetDays = offset,
@@ -309,13 +358,20 @@ namespace CornerTodo
             return item;
         }
 
+        private static string OccurrenceId(RecurringTaskRule rule, DateTime date)
+        {
+            return rule.Id + "_" + date.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+        }
+
         private static TodoItem AddOccurrence(TodoState state, RecurringTaskRule rule, DateTime date, DateTime stamp)
         {
             if (rule.PreparedOccurrences.Contains(date)) return null;
             if (state.Items.Any(item => item.RecurringRuleId == rule.Id && item.OccurrenceDate == date)) return null;
-            string id = rule.Id + "_" + date.ToString("yyyyMMdd", CultureInfo.InvariantCulture);
+            string id = OccurrenceId(rule, date);
             if (state.Items.Any(item => item.Id == id)) throw new InvalidOperationException("重复事项标识冲突，尚未生成。");
             var itemToAdd = new TodoItem { Id = id, Text = rule.Text, Notes = rule.Notes, Priority = rule.Priority,
+                PlannedStart = rule.HasPlannedStart ? (DateTime?)date.AddTicks(rule.StartTimeTicks) : null,
+                HasStartTime = rule.HasStartTime, Progress = rule.TrackProgress ? (int?)0 : null,
                 FileLinks = FileLinkRules.Copy(rule.FileLinks),
                 IsImportant = rule.IsImportant,
                 HasDeadline = rule.HasDeadline, HasTime = rule.HasTime,
@@ -412,7 +468,7 @@ namespace CornerTodo
                         if (fire.HasValue && ReminderRules.ToUtc(fire.Value) >= lowerUtc && ReminderRules.ToUtc(fire.Value) <= utc &&
                             rule.ReminderSetAt.HasValue && ReminderRules.ToUtc(fire.Value) >= ReminderRules.ToUtc(rule.ReminderSetAt.Value)) {
                             if (checkOnly) return true;
-                            if (rule.PreparedOccurrences.Count >= 20000) throw new InvalidOperationException("提前生成的周期记录过多，请先处理遗漏周期。");
+                            if (rule.PreparedOccurrences.Count >= RecurringTasks.MaximumPreparedOccurrences) throw new InvalidOperationException("提前生成的周期记录过多，请先处理遗漏周期。");
                             AddOccurrence(state, rule, date, stamp); rule.PreparedOccurrences.Add(date);
                             preparedCount++; changed = true;
                         }
@@ -448,14 +504,38 @@ namespace CornerTodo
             Commit(next);
         }
 
+        private static void ApplyPlan(TodoItem item, TaskDraft draft, DateTime stamp)
+        {
+            item.PlannedStart = draft.PlannedStart; item.HasStartTime = draft.HasStartTime;
+            if (draft.Progress == 100) {
+                item.Progress = item.Progress ?? 0;
+                if (!item.IsCompleted) Complete(item, true, stamp);
+            } else item.Progress = draft.Progress;
+        }
+
+        public void SetProgress(string id, int value)
+        {
+            if (value < 0 || value > 100) throw new ArgumentOutOfRangeException("value", "完成进度须为 0 到 100 的整数。");
+            int index = Find(id);
+            TodoItem item = current.Items[index];
+            if (item.IsCompleted || !item.Progress.HasValue) throw new InvalidOperationException("请先恢复未完成或开启进度跟踪。");
+            if (item.Progress == value) return;
+            if (value == 100) { SetCompleted(id, true); return; }
+            Change(delegate(TodoState next) { next.Items[index].Progress = value; });
+        }
+
         public void SetCompleted(string id, bool completed)
         {
             int index = Find(id);
             if (current.Items[index].IsCompleted == completed) return;
             TodoState next = Snapshot();
-            TodoItem item = next.Items[index];
+            Complete(next.Items[index], completed, now());
+            Commit(next);
+        }
+
+        private static void Complete(TodoItem item, bool completed, DateTime stamp)
+        {
             item.IsCompleted = completed;
-            DateTime stamp = now();
             item.CompletedAt = completed ? (DateTime?)stamp : null;
             if (item.ReminderEnabled) {
                 if (completed) item.ReminderHandledAt = stamp;
@@ -467,7 +547,6 @@ namespace CornerTodo
                     else item.ReminderHandledAt = stamp;
                 }
             }
-            Commit(next);
         }
 
         public void Delete(string id)
@@ -529,6 +608,13 @@ namespace CornerTodo
             Change(delegate(TodoState next) { next.Settings.QuadrantUrgentHours = hours; });
         }
 
+        public void SetProgressDisplay(ProgressDisplay mode, bool overview)
+        {
+            if (!Enum.IsDefined(typeof(ProgressDisplay), mode)) throw new ArgumentException("进度显示方式无效。");
+            if (current.Settings.ProgressMode == mode && current.Settings.QuadrantOverview == overview) return;
+            Change(delegate(TodoState next) { next.Settings.ProgressMode = mode; next.Settings.QuadrantOverview = overview; });
+        }
+
         public void SetCollapsed(bool collapsed)
         {
             Change(delegate(TodoState next) { next.Settings.Collapsed = collapsed; });
@@ -580,7 +666,10 @@ namespace CornerTodo
             string notes = draft.Notes ?? "";
             if (notes.Length > TodoRules.MaxNotesLength) throw new ArgumentException("备注最多可填写 " + TodoRules.MaxNotesLength + " 个字符。", "draft");
             ReminderRules.ValidateInput(draft.ReminderEnabled, draft.ReminderMinutesBefore, draft.HasDeadline, draft.HasTime, draft.DueDate);
+            TodoRules.ValidateStart(draft.PlannedStart, draft.HasStartTime, draft.HasDeadline, draft.DueDate, draft.HasTime);
+            if (draft.Progress < 0 || draft.Progress > 100) throw new ArgumentException("完成进度须为 0 到 100 的整数。");
             return new TaskDraft { Text = draft.Text.Trim(), Notes = notes, Priority = draft.Priority, IsImportant = draft.IsImportant,
+                PlannedStart = draft.PlannedStart, HasStartTime = draft.HasStartTime, Progress = draft.Progress,
                 FileLinks = FileLinkRules.Normalize(draft.FileLinks),
                 HasDeadline = draft.HasDeadline, DueDate = draft.HasDeadline ? draft.DueDate : DateTime.MinValue,
                 HasTime = draft.HasDeadline && draft.HasTime, Recurrence = RecurringTasks.Copy(draft.Recurrence),

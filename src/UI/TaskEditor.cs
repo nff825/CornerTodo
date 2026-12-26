@@ -10,7 +10,7 @@ using System.Windows.Media;
 
 namespace CornerTodo
 {
-    internal sealed class TaskEditor : Window
+    internal sealed partial class TaskEditor : Window
     {
         private readonly TextBox taskText;
         private readonly CheckBox useDeadline;
@@ -139,13 +139,14 @@ namespace CornerTodo
             var fields = new StackPanel { Margin = new Thickness(0, 0, 6, 4) };
             var scroll = new ScrollViewer { Content = fields, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Margin = new Thickness(0, 0, -6, 0),
-                PanningMode = PanningMode.VerticalOnly };
+                PanningMode = PanningMode.VerticalOnly, Style = Theme.PanelScrollViewer(), Foreground = Theme.Muted };
             AutomationProperties.SetName(scroll, "待办编辑内容"); Add(root, scroll, 1);
             var label = Theme.Text("事项", 13, Theme.Muted); label.Margin = new Thickness(0, 14, 0, 7); fields.Children.Add(label);
             taskText = new TextBox { Text = item == null ? "" : item.Text, Height = 76, AcceptsReturn = true,
                 TextWrapping = TextWrapping.Wrap, MaxLength = 500, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 Padding = new Thickness(10, 8, 10, 8), Background = Brushes.White, BorderBrush = Theme.Brush("#BDD0D8"), FontSize = 15 };
             AutomationProperties.SetName(taskText, "待办事项"); fields.Children.Add(taskText);
+            SetupStart(fields, item);
             useDeadline = new CheckBox { Content = "设置截止日期", IsChecked = item == null || item.HasDeadline,
                 Foreground = Theme.Ink, Margin = new Thickness(0, 16, 0, 7) };
             AutomationProperties.SetName(useDeadline, "设置截止日期"); fields.Children.Add(useDeadline);
@@ -209,6 +210,7 @@ namespace CornerTodo
             date.SelectedDateChanged += delegate { UpdateReminderPreview(); };
             date.AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler(delegate { UpdateReminderPreview(); }));
             UpdateReminderAvailability();
+            SetupProgress(fields, item);
             useRecurrence = new CheckBox { Content = "重复任务", IsChecked = initialRecurrence != null,
                 Margin = new Thickness(0, 15, 0, 6), Visibility = allowRecurrence ? Visibility.Visible : Visibility.Collapsed,
                 IsEnabled = true };
@@ -238,6 +240,7 @@ namespace CornerTodo
             }
             var modeLabel = Theme.Text("重复方式", 12, Theme.Muted); modeLabel.Margin = new Thickness(0, 3, 0, 4);
             recurrenceFields.Children.Add(modeLabel); recurrenceFields.Children.Add(modes);
+            SetupWorkdays(initialRecurrence);
             var interval = new StackPanel { Orientation = Orientation.Horizontal };
             var every = Theme.Text("每", 13, Theme.Ink); every.VerticalAlignment = VerticalAlignment.Center; interval.Children.Add(every);
             intervalDays = new TextBox { Text = (initialRecurrence == null ? 1 : initialRecurrence.IntervalDays).ToString(CultureInfo.InvariantCulture),
@@ -405,6 +408,7 @@ namespace CornerTodo
             error = Theme.Text("", 12, Theme.Warning); error.Margin = new Thickness(0, 8, 0, 0);
             AutomationProperties.SetName(error, "待办编辑错误提示");
             WatchDateError(date, "请选择有效的截止日期。");
+            WatchDateError(plannedDate, "请选择有效的计划开始日期。");
             WatchDateError(recurrenceStart, "请选择有效的重复开始日期。");
             var errorArea = new StackPanel(); errorArea.Children.Add(error);
             recoverRecurrence = new Button { Content = "处理遗漏并保留输入…", Style = Theme.FlatButton(),
@@ -595,6 +599,12 @@ namespace CornerTodo
             }
             DateTime local = reminderAt.Value.Kind == DateTimeKind.Utc ? reminderAt.Value.ToLocalTime() : reminderAt.Value;
             bool passed = local < DateTime.Now;
+            if (!repeating && original != null && original.IsCompleted) {
+                reminderSummary.Text = passed ? "任务已完成，提醒时间已过，不补弹。" :
+                    "任务已完成，需在" + PlanDate(local, true) + " 前恢复为未完成才会提醒。";
+                reminderSummary.Foreground = Theme.Muted;
+                return;
+            }
             string warning = passed ? "（时间已过，保存后不补弹）" : "";
             reminderSummary.Text = "将于" + PlanDate(local, true) + " 提醒" + warning;
             reminderSummary.Foreground = passed ? Theme.Muted : Theme.Accent;
@@ -671,8 +681,12 @@ namespace CornerTodo
 
         private void UpdateEditorHeight()
         {
-            double extra = useRecurrence != null && useRecurrence.IsChecked == true ? (recurrenceFrequency == RecurrenceFrequency.SelectedDates ? 458 : 285) : 0;
+            double extra = useRecurrence != null && useRecurrence.IsChecked == true ? (recurrenceFrequency == RecurrenceFrequency.SelectedDates ? 458 : 315) : 0;
             if (reminderFields != null && reminderFields.Visibility == Visibility.Visible) extra += 92;
+            extra += 65;
+            if (useStart != null && useStart.IsChecked == true) extra += 78;
+            if (trackProgress != null && trackProgress.IsChecked == true) extra += 52;
+            if (useRecurrence != null && useRecurrence.IsChecked == true && CurrentWorkdays() != WorkdayMode.None) extra += 110;
             if (reminderAvailability != null && reminderAvailability.Visibility == Visibility.Visible) extra += 18;
             if (fileLinksEditor != null && fileLinksEditor.IsExpanded) extra += Math.Min(220, 84 + fileLinksEditor.FileLinks.Count * 64);
             Height = Math.Max(MinHeight, Math.Min(MaxHeight, fullEditorHeight - (useDeadline.IsChecked == true ? 0 : 85) + extra));
@@ -682,9 +696,10 @@ namespace CornerTodo
         {
             if (recurrenceFields == null || deadlineHint == null) return;
             recurrenceFields.Visibility = useRecurrence.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-            intervalRow.Visibility = recurrenceFrequency == RecurrenceFrequency.Daily ? Visibility.Visible : Visibility.Collapsed;
+            UpdatePlanFields();
+            intervalRow.Visibility = recurrenceFrequency == RecurrenceFrequency.Daily && !IsWorkdayRule ? Visibility.Visible : Visibility.Collapsed;
             weekDaysRow.Visibility = recurrenceFrequency == RecurrenceFrequency.Weekly ? Visibility.Visible : Visibility.Collapsed;
-            monthDayRow.Visibility = recurrenceFrequency == RecurrenceFrequency.Monthly ? Visibility.Visible : Visibility.Collapsed;
+            monthDayRow.Visibility = recurrenceFrequency == RecurrenceFrequency.Monthly && !IsWorkdayRule ? Visibility.Visible : Visibility.Collapsed;
             bool specified = recurrenceFrequency == RecurrenceFrequency.SelectedDates;
             specificDates.Visibility = specified ? Visibility.Visible : Visibility.Collapsed;
             recurrenceStartRow.Visibility = specified ? Visibility.Collapsed : Visibility.Visible;
@@ -716,10 +731,7 @@ namespace CornerTodo
             rule = new RecurringTaskRule { Recurrence = options, HasDeadline = scheduled,
                 DeadlineOffsetDays = scheduled ? (due.Value.Date - options.StartDate.Date).Days : 0,
                 DeadlineTimeTicks = scheduled ? due.Value.TimeOfDay.Ticks : 0 };
-            if (editingRule) {
-                rule.ProcessedThrough = initialRule != null && initialRule.ProcessedThrough.GetValueOrDefault() > today ? initialRule.ProcessedThrough : today;
-                if (initialRule != null) rule.PreparedOccurrences = initialRule.PreparedOccurrences;
-            }
+            if (editingRule) RecurringTasks.ApplyFutureEditHistory(rule, initialRule, today);
             return null;
         }
 
@@ -842,10 +854,11 @@ namespace CornerTodo
             int selectedDays = 0;
             for (int day = 0; day < weekDays.Length; day++) if (weekDays[day] != null && weekDays[day].IsChecked == true) selectedDays |= 1 << day;
             return new RecurrenceOptions { Frequency = recurrenceFrequency,
-                IntervalDays = recurrenceFrequency == RecurrenceFrequency.Daily ? ReadInterval() : 1,
+                Workdays = CurrentWorkdays(), WeekdaysOnly = IsWorkdayRule && workCalendar.SelectedIndex == 1,
+                IntervalDays = recurrenceFrequency == RecurrenceFrequency.Daily && !IsWorkdayRule ? ReadInterval() : 1,
                 SelectedDates = recurrenceFrequency == RecurrenceFrequency.SelectedDates ? specificDates.SelectedDates : new List<DateTime>(),
-                WeekDays = selectedDays, DayOfMonth = monthDay.SelectedIndex == 31 ? 31 : monthDay.SelectedIndex + 1,
-                UseLastDay = monthDay.SelectedIndex == 31,
+                WeekDays = selectedDays, DayOfMonth = IsWorkdayRule ? workNumber.SelectedIndex + 1 : monthDay.SelectedIndex == 31 ? 31 : monthDay.SelectedIndex + 1,
+                UseLastDay = !IsWorkdayRule && monthDay.SelectedIndex == 31,
                 StartDate = (recurrenceFrequency == RecurrenceFrequency.SelectedDates ? firstSelectedDate : recurrenceStart.SelectedDate) ?? DateTime.Today };
         }
 
@@ -915,6 +928,8 @@ namespace CornerTodo
                 if (hasDeadline && RecurringTasks.LocalDate(due) < recurrence.StartDate)
                 { error.Text = "截止日期不能早于重复开始日期；也可取消设置截止日期。"; date.Focus(); return; }
             }
+            DateTime? planned; int? progress;
+            if (!TryPlan(recurrence, hasDeadline, due, hasTime, out planned, out progress)) return;
             bool reminderEnabled = hasTime && useReminder.IsChecked == true;
             int reminderLead = 0;
             if (reminderEnabled && !TryReminderLead(out reminderLead)) {
@@ -925,6 +940,7 @@ namespace CornerTodo
                 error.Text = "提前时长超出可用日期范围，请减少。"; reminderDays.Focus(); return;
             }
             var draft = new TaskDraft { Text = text, HasDeadline = hasDeadline, DueDate = due, HasTime = hasTime, Notes = notes.Text, Priority = priority, Recurrence = recurrence,
+                PlannedStart = planned, HasStartTime = planned.HasValue && useStartTime.IsChecked == true, Progress = progress,
                 FileLinks = fileLinksEditor.FileLinks, IsImportant = important.IsChecked == true, ReminderEnabled = reminderEnabled, ReminderMinutesBefore = reminderEnabled ? reminderLead : 0 };
             // Keep the editable fields open until persistence succeeds, so a
             // transient disk failure cannot discard a long note or other input.

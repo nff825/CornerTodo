@@ -50,7 +50,7 @@ namespace CornerTodo
                 var empty = Theme.Text(state.Items.Count == 0 ? "把接下来要做的事，记在这里。" : "当前待办都已完成。", 14, palette.Muted);
                 empty.Margin = new Thickness(0, 15, 0, 22); List.Children.Add(empty);
             }
-            foreach (var item in pending) List.Children.Add(TaskRow(item, now, palette));
+            foreach (var item in pending) List.Children.Add(TaskRow(item, now, palette, state.Settings.ProgressMode));
             List.Children.Add(new Border { Height = 1, Background = palette.Separator, Margin = new Thickness(0, 14, 0, 11) });
             var completedToggle = new Button { Content = (state.Settings.CompletedCollapsed ? "›  " : "⌄  ") + "已完成  " + completed.Count,
                 Style = palette.ButtonStyle, FontSize = 14, FontWeight = FontWeights.SemiBold,
@@ -60,7 +60,7 @@ namespace CornerTodo
             List.Children.Add(completedToggle);
             if (!state.Settings.CompletedCollapsed)
             {
-                foreach (var item in completed) List.Children.Add(TaskRow(item, now, palette));
+                foreach (var item in completed) List.Children.Add(TaskRow(item, now, palette, state.Settings.ProgressMode));
                 if (completed.Count == 0)
                 {
                     var empty = Theme.Text("完成的事项会保留在这里", 12, palette.Muted); empty.Margin = new Thickness(0, 5, 0, 10); List.Children.Add(empty);
@@ -129,7 +129,7 @@ namespace CornerTodo
             }
         }
 
-        private FrameworkElement TaskRow(TodoItem item, DateTime now, PanelPalette palette)
+        private FrameworkElement TaskRow(TodoItem item, DateTime now, PanelPalette palette, ProgressDisplay mode)
         {
             var row = new Grid { Margin = new Thickness(0, 3, 0, 7), Background = Brushes.Transparent, Tag = item.Id };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(34) });
@@ -205,17 +205,37 @@ namespace CornerTodo
             }
             var content = new TaskContent(text, dateLine, details, due, item.HasDeadline);
             textArea.Children.Add(content);
-            if (!item.IsCompleted && item.HasDeadline) textArea.Children.Add(TimeBar(item, now, palette));
+            bool manual = !item.IsCompleted && item.Progress.HasValue && mode != ProgressDisplay.Hidden && mode != ProgressDisplay.Elapsed;
+            bool elapsed = !item.IsCompleted && item.HasDeadline && mode != ProgressDisplay.Hidden && mode != ProgressDisplay.Completion &&
+                (!manual || mode == ProgressDisplay.Both);
+            if (elapsed) {
+                var timeBar = TimeBar(item, now, palette);
+                if (manual) {
+                    var line = new DockPanel();
+                    var label = Theme.Text("时间", 11 * palette.TextScale, palette.Muted);
+                    label.Margin = new Thickness(0, 0, 7, 0); line.Children.Add(label);
+                    timeBar.Margin = new Thickness(0, 0, 56 * palette.TextScale + 7, 0);
+                    line.Children.Add(timeBar); textArea.Children.Add(line);
+                } else textArea.Children.Add(timeBar);
+            }
+            if (manual) textArea.Children.Add(ProgressView.TaskProgress(item, palette, actions, elapsed));
             Grid.SetColumn(textArea, 1); row.Children.Add(textArea);
             DateTime localDue = item.DueDate.Kind == DateTimeKind.Utc ? item.DueDate.ToLocalTime() : item.DueDate;
             string description = item.Text + (item.HasDeadline ? "\n截止：" + localDue.ToString(item.HasTime ? "yyyy年M月d日 HH:mm" : "yyyy年M月d日") : "\n未设截止");
             if (holiday != null) description += " · " + holiday.Description;
-            if (!String.IsNullOrEmpty(item.RepeatLabel)) description += "\n重复：" + item.RepeatLabel;
-            if (reminderDescription != null) description += "\n提醒：" + reminderDescription;
-            var rowTip = new ToolTip { Content = description + (item.IsCompleted || !item.HasDeadline ? "" : "\n" + ProgressLabel(item, now)) };
+            string extra = "";
+            if (item.Progress.HasValue) extra += "\n完成进度 " + item.CompletionPercent + "%";
+            if (!String.IsNullOrEmpty(item.RepeatLabel)) extra += "\n重复：" + item.RepeatLabel;
+            if (reminderDescription != null) extra += "\n提醒：" + reminderDescription;
+            Func<DateTime, string> tooltipText = delegate(DateTime stamp) {
+                string start = item.PlannedStart.HasValue ? "\n" + ProgressView.StartLabel(item, stamp) : "";
+                string elapsedText = item.IsCompleted || !item.HasDeadline ? "" : "\n" + ProgressLabel(item, stamp);
+                return description + start + extra + elapsedText;
+            };
+            var rowTip = new ToolTip { Content = tooltipText(now) };
             row.ToolTip = rowTip;
             DateTime shownDate = now.Date;
-            if (item.HasDeadline) timeRefreshers.Add(delegate(DateTime current) {
+            if (item.HasDeadline || item.PlannedStart.HasValue) timeRefreshers.Add(delegate(DateTime current) {
                 if (item.IsCompleted && current.Date == shownDate) return;
                 shownDate = current.Date;
                 bool past = TodoRules.IsOverdue(item, current), soon = TodoRules.IsUrgent(item, current);
@@ -227,7 +247,7 @@ namespace CornerTodo
                 }
                 content.SetDeadline(AttentionLabel(item, current));
                 due.Foreground = past ? palette.Warning : soon ? palette.Urgent : palette.Muted;
-                if (!item.IsCompleted) rowTip.Content = description + "\n" + ProgressLabel(item, current);
+                rowTip.Content = tooltipText(current);
             });
             var menu = new ContextMenu();
             bool repeated = !String.IsNullOrEmpty(item.RecurringRuleId);
@@ -256,7 +276,7 @@ namespace CornerTodo
             textArea.MouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e) {
                 DependencyObject target = e.OriginalSource as DependencyObject;
                 while (target != null && target != textArea) {
-                    if (target is ButtonBase) return;
+                    if (target is ButtonBase || target is TextBoxBase) return;
                     target = target is Visual ? VisualTreeHelper.GetParent(target) : LogicalTreeHelper.GetParent(target);
                 }
                 if (e.ClickCount == 2) { if (actions.Edit != null) actions.Edit(item); e.Handled = true; }
@@ -291,7 +311,7 @@ namespace CornerTodo
 
         private static string AttentionLabel(TodoItem item, DateTime now)
         {
-            return TodoRules.FormatDue(item, now, true) + TodoRules.AttentionSuffix(item, now)
+            return (item.PlannedStart.HasValue ? ProgressView.StartLabel(item, now) + " · " : "") + TodoRules.FormatDue(item, now, true) + TodoRules.AttentionSuffix(item, now)
                 + (String.IsNullOrEmpty(item.RepeatLabel) ? "" : " · ↻ " + item.RepeatLabel);
         }
 

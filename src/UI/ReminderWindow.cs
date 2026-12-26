@@ -15,6 +15,7 @@ namespace CornerTodo
         private readonly StackPanel rows;
         private readonly TextBlock count;
         private readonly TextBlock error;
+        private TodoItem failedReminder;
         private readonly ScrollViewer scroll;
         private readonly Func<DateTime> now;
         private readonly Style secondaryStyle;
@@ -74,6 +75,12 @@ namespace CornerTodo
                 for (int index = 0; index < items.Count; index++) remainingLabels[index].Text = Remaining(items[index], now());
                 return;
             }
+            // A failed completion belongs to its reminder plan, not the entire batch.
+            if (failedReminder != null && !items.Any(item => item.Id == failedReminder.Id && item.ReminderPlanId == failedReminder.ReminderPlanId)) {
+                failedReminder = null;
+                error.Text = "";
+                error.Visibility = Visibility.Collapsed;
+            }
             double offset = scroll.VerticalOffset;
             renderedItems.Clear(); remainingLabels.Clear();
             rows.Children.Clear();
@@ -102,7 +109,12 @@ namespace CornerTodo
             scroll.ScrollToVerticalOffset(offset);
         }
 
-        internal void ShowFailure(string text) { error.Text = text; error.Visibility = Visibility.Visible; }
+        internal void ShowFailure(TodoItem notification, string text)
+        {
+            failedReminder = notification;
+            error.Text = text;
+            error.Visibility = Visibility.Visible;
+        }
         internal void FitTo(Rect area)
         {
             double availableWidth = Math.Max(1, area.Width - 24), availableHeight = Math.Max(1, area.Height - 24);
@@ -118,14 +130,8 @@ namespace CornerTodo
         internal static string Remaining(TodoItem item, DateTime stamp)
         {
             TimeSpan remaining = ReminderRules.ToUtc(item.DueDate) - ReminderRules.ToUtc(stamp);
-            if (remaining <= TimeSpan.Zero) return remaining > TimeSpan.FromMinutes(-1) ? "已到截止时间" : "已逾期" + Duration((long)Math.Ceiling(-remaining.TotalMinutes));
-            if (remaining.TotalMinutes < 1) return "距截止不足1分钟";
-            return "距截止还有" + Duration((long)Math.Ceiling(remaining.TotalMinutes));
-        }
-        private static string Duration(long minutes)
-        {
-            long days = minutes / 1440, hours = (minutes % 1440) / 60, rest = minutes % 60;
-            return (days > 0 ? days + "天" : "") + (hours > 0 ? hours + "小时" : "") + (rest > 0 ? rest + "分钟" : "");
+            if (remaining <= TimeSpan.Zero) return TodoRules.OverdueLabel(-remaining);
+            return (remaining.TotalMinutes < 1 ? "距截止" : "距截止还有") + TodoRules.RemainingLabel(remaining);
         }
     }
 
@@ -166,7 +172,7 @@ namespace CornerTodo
             try { existing.DismissRequested -= UserDismissed; existing.Closed -= WindowClosed; existing.Close(); }
             finally { clearing = false; }
         }
-        public void ShowError(string text) { if (window != null) window.ShowFailure(text); }
+        public void ShowError(TodoItem notification, string text) { if (window != null) window.ShowFailure(notification, text); }
         public void Dispose() { if (disposed) return; disposed = true; Clear(); dismissed = null; }
     }
 }

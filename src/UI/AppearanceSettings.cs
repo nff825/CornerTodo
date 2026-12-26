@@ -2,6 +2,8 @@ using System;
 
 namespace CornerTodo
 {
+    public enum HeaderSummaryMode { Always = 0, WhenUrgent = 1, Hidden = 2 }
+
     // Stored independently from WPF so loading data never depends on UI resources.
     public sealed class AppearanceSettings
     {
@@ -15,6 +17,9 @@ namespace CornerTodo
             PrimaryTextColor = "#193C50";
             SecondaryTextColor = "#537486";
             TextScale = 1.0;
+            ShowPanelTitle = true;
+            ShowTodayDate = true;
+            UrgencySummaryMode = HeaderSummaryMode.Always;
         }
 
         // 0 means an opaque background; 100 means a fully transparent background.
@@ -24,6 +29,9 @@ namespace CornerTodo
         public string PrimaryTextColor { get; set; }
         public string SecondaryTextColor { get; set; }
         public double TextScale { get; set; }
+        public bool ShowPanelTitle { get; set; }
+        public bool ShowTodayDate { get; set; }
+        public HeaderSummaryMode UrgencySummaryMode { get; set; }
 
         public static AppearanceSettings CreateLight()
         {
@@ -52,8 +60,20 @@ namespace CornerTodo
             return new AppearanceSettings {
                 BackgroundTransparency = BackgroundTransparency, BackgroundColor = BackgroundColor,
                 PrimaryTextColor = PrimaryTextColor, SecondaryTextColor = SecondaryTextColor,
-                TextScale = TextScale
+                TextScale = TextScale, ShowPanelTitle = ShowPanelTitle,
+                ShowTodayDate = ShowTodayDate, UrgencySummaryMode = UrgencySummaryMode
             };
+        }
+
+        public AppearanceSettings WithColorsFrom(AppearanceSettings preset)
+        {
+            if (preset == null) throw new ArgumentNullException("preset");
+            AppearanceSettings result = Clone();
+            result.BackgroundTransparency = preset.BackgroundTransparency;
+            result.BackgroundColor = preset.BackgroundColor;
+            result.PrimaryTextColor = preset.PrimaryTextColor;
+            result.SecondaryTextColor = preset.SecondaryTextColor;
+            return result;
         }
 
         // Return a separate value. Repair optional appearance fields individually;
@@ -71,6 +91,10 @@ namespace CornerTodo
             if (!Double.IsNaN(value.TextScale) && !Double.IsInfinity(value.TextScale)
                 && value.TextScale >= MinTextScale && value.TextScale <= MaxTextScale)
                 result.TextScale = value.TextScale;
+            result.ShowPanelTitle = value.ShowPanelTitle;
+            result.ShowTodayDate = value.ShowTodayDate;
+            if (Enum.IsDefined(typeof(HeaderSummaryMode), value.UrgencySummaryMode))
+                result.UrgencySummaryMode = value.UrgencySummaryMode;
             return result;
         }
 
@@ -83,7 +107,10 @@ namespace CornerTodo
                 && left.BackgroundColor == right.BackgroundColor
                 && left.PrimaryTextColor == right.PrimaryTextColor
                 && left.SecondaryTextColor == right.SecondaryTextColor
-                && Math.Abs(left.TextScale - right.TextScale) < 0.000000001;
+                && Math.Abs(left.TextScale - right.TextScale) < 0.000000001
+                && left.ShowPanelTitle == right.ShowPanelTitle
+                && left.ShowTodayDate == right.ShowTodayDate
+                && left.UrgencySummaryMode == right.UrgencySummaryMode;
         }
 
         private static string ColorOrDefault(string value, string fallback)

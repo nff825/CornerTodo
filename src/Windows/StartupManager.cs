@@ -15,16 +15,22 @@ namespace CornerTodo
 
     internal sealed class StartupRegistration
     {
-        public StartupRegistration(bool exists, bool matchesCurrent, string targetPath, string arguments, bool isManaged)
+        public StartupRegistration(bool exists, bool matchesCurrent, string targetPath, string arguments, bool isManaged,
+            string registeredDataDirectory = null, string currentTargetPath = null, string currentDataDirectory = null)
         {
             Exists = exists; MatchesCurrent = matchesCurrent; TargetPath = targetPath ?? "";
             Arguments = arguments ?? ""; IsManaged = isManaged;
+            RegisteredDataDirectory = isManaged ? registeredDataDirectory : null;
+            CurrentTargetPath = currentTargetPath; CurrentDataDirectory = currentDataDirectory;
         }
         public bool Exists { get; private set; }
         public bool MatchesCurrent { get; private set; }
         public string TargetPath { get; private set; }
         public string Arguments { get; private set; }
         public bool IsManaged { get; private set; }
+        public string RegisteredDataDirectory { get; private set; }
+        public string CurrentTargetPath { get; private set; }
+        public string CurrentDataDirectory { get; private set; }
     }
 
     /// <summary>
@@ -63,7 +69,7 @@ namespace CornerTodo
         {
             LinkEntry entry = ReadEntry(shortcutPath);
             return new StartupRegistration(entry.Exists, entry.Managed && Matches(entry), entry.Target,
-                entry.Arguments, entry.Managed);
+                entry.Arguments, entry.Managed, entry.DataDirectory, executablePath, dataDirectory);
         }
 
         public void Enable()
@@ -154,36 +160,42 @@ namespace CornerTodo
             {
                 return String.Equals(Path.GetFullPath(entry.Target), executablePath, StringComparison.OrdinalIgnoreCase) &&
                     String.Equals(LaunchOptions.NormalizeDirectory(entry.WorkingDirectory), workingDirectory, StringComparison.OrdinalIgnoreCase) &&
-                    ArgumentsMatch(entry.Arguments);
+                    String.Equals(entry.DataDirectory, dataDirectory, StringComparison.OrdinalIgnoreCase);
             }
             catch (ArgumentException) { return false; }
             catch (NotSupportedException) { return false; }
             catch (PathTooLongException) { return false; }
         }
 
-        private bool ArgumentsMatch(string value)
+        private static string ReadDataArgument(string value)
         {
             int count;
             IntPtr parsed = CommandLineToArgvW("CornerTodo " + (value ?? ""), out count);
             if (parsed == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
             try
             {
-                bool startup = false, data = false;
+                bool startup = false;
+                string directory = null;
                 for (int i = 1; i < count; i++)
                 {
                     string argument = Marshal.PtrToStringUni(Marshal.ReadIntPtr(parsed, i * IntPtr.Size));
                     if (argument == "--startup" && !startup) startup = true;
-                    else if (argument == "--data-dir" && !data && i + 1 < count)
+                    else if (argument == "--data-dir" && directory == null && i + 1 < count)
                     {
                         string path = Marshal.PtrToStringUni(Marshal.ReadIntPtr(parsed, (++i) * IntPtr.Size));
-                        if (!Path.IsPathRooted(path) || !String.Equals(LaunchOptions.NormalizeDirectory(path), dataDirectory,
-                            StringComparison.OrdinalIgnoreCase)) return false;
-                        data = true;
+                        // Reject drive-relative and root-relative paths. They depend on the
+                        // process current directory and must never be suggested for import.
+                        string root = Path.GetPathRoot(path);
+                        if (String.IsNullOrEmpty(root) || root.Length < 3) return null;
+                        directory = LaunchOptions.NormalizeDirectory(path);
                     }
-                    else return false;
+                    else return null;
                 }
-                return startup && data;
+                return startup ? directory : null;
             }
+            catch (ArgumentException) { return null; }
+            catch (NotSupportedException) { return null; }
+            catch (PathTooLongException) { return null; }
             finally { LocalFree(parsed); }
         }
 
@@ -230,6 +242,7 @@ namespace CornerTodo
                 entry.Target = target.ToString(); entry.Arguments = args.ToString();
                 entry.WorkingDirectory = working.ToString();
                 entry.Managed = String.Equals(description.ToString(), ProductMarker, StringComparison.Ordinal);
+                if (entry.Managed) entry.DataDirectory = ReadDataArgument(entry.Arguments);
                 return entry;
             }
             catch (COMException error)
@@ -256,6 +269,7 @@ namespace CornerTodo
         {
             public bool Exists, Managed;
             public string Target = "", Arguments = "", WorkingDirectory = "";
+            public string DataDirectory;
         }
 
         [ComImport, Guid("00021401-0000-0000-C000-000000000046")]

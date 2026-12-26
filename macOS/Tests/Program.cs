@@ -51,6 +51,7 @@ namespace CornerTodo.MacTests
                 WindowsGoldenFixture(owned);
                 WindowsNoDeadlineFixture(owned);
                 WindowsRecurringFixture(owned);
+                WindowsCustomRepeatPreferences(owned);
                 WindowsDisplayPreferences(owned);
                 WindowsReminderPreferences(owned);
                 LegacyDatesAndLiteralNotes(owned);
@@ -297,6 +298,37 @@ namespace CornerTodo.MacTests
             Assert(File.ReadAllText(file, Encoding.UTF8) == future && File.ReadAllText(file + ".bak", Encoding.UTF8) == backup &&
                 !Directory.GetFiles(directory, "*.corrupt-*").Any(),
                 "Rejecting a future schema changed the original file, its backup or its classification.");
+        }
+
+        private static void WindowsCustomRepeatPreferences(string output)
+        {
+            var store = new TodoStore(Path.Combine(output, "windows-custom-repeat"));
+            var now = new DateTime(2026, 12, 1);
+            var first = new DateTime(2027, 1, 1);
+            var dates = new List<DateTime> { first, first.AddDays(1), first.AddDays(6), new DateTime(2027, 2, 2) };
+            var session = new TodoSession(store, new TodoState(), false, () => now);
+            session.Add(new TaskDraft { Text = "每三天整理记录", HasDeadline = false, Recurrence = new RecurrenceOptions {
+                Frequency = RecurrenceFrequency.Daily, StartDate = first, IntervalDays = 3 } });
+            session.Add(new TaskDraft { Text = "跨月采样", HasDeadline = false, Recurrence = new RecurrenceOptions {
+                Frequency = RecurrenceFrequency.SelectedDates, StartDate = first, SelectedDates = dates } });
+            var settings = AppearanceSettings.CreateDark();
+            settings.ShowPanelTitle = false;
+            settings.ShowTodayDate = false;
+            settings.UrgencySummaryMode = HeaderSummaryMode.WhenUrgent;
+            session.SetAppearance(settings);
+
+            var reloaded = store.Load();
+            var macSession = new TodoSession(store, reloaded, false, () => now);
+            macSession.SaveGeometry(18, 24, 430, 475);
+            var saved = store.Load();
+            Assert(saved.Items.Count == 0 && !saved.Settings.Appearance.ShowPanelTitle,
+                "Saving geometry created an occurrence or discarded the hidden Windows title.");
+            Assert(!saved.Settings.Appearance.ShowTodayDate && saved.Settings.Appearance.UrgencySummaryMode == HeaderSummaryMode.WhenUrgent,
+                "Saving geometry discarded the Windows date or summary preference.");
+            Assert(saved.RecurringRules.Single(r => r.Recurrence.Frequency == RecurrenceFrequency.Daily).Recurrence.IntervalDays == 3,
+                "Mac serialization reset the Windows repeat interval.");
+            Assert(saved.RecurringRules.Single(r => r.Recurrence.Frequency == RecurrenceFrequency.SelectedDates)
+                .Recurrence.SelectedDates.SequenceEqual(dates), "Mac serialization changed the selected Windows dates.");
         }
 
         private static void WindowsReminderPreferences(string output)

@@ -386,7 +386,9 @@ namespace CornerTodo
                 title.Text = item.Text; title.FontSize = (overdue ? 17 : 15) * palette.TextScale;
                 title.Foreground = item.IsCompleted ? palette.Muted : palette.Ink;
                 title.TextDecorations = item.IsCompleted ? TextDecorations.Strikethrough : null;
-                deadline.Text = TodoRules.FormatAttention(item, now) + (item.IsCompleted ? " · 已完成" : "");
+                deadline.Text = (item.PlannedStart.HasValue ? ProgressView.StartLabel(item, now) + " · " : "") +
+                    TodoRules.FormatAttention(item, now) + (item.IsCompleted ? " · 已完成" : "") +
+                    (item.Progress.HasValue ? " · 完成 " + item.CompletionPercent + "%" : "");
                 deadline.FontSize = 12 * palette.TextScale;
                 deadline.Foreground = overdue ? palette.Warning : urgent && !item.IsCompleted ? palette.Urgent : palette.Muted;
                 complete.ToolTip = item.IsCompleted ? "恢复未完成" : "标记完成";

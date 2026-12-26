@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Web.Script.Serialization;
 
@@ -13,6 +14,10 @@ namespace CornerTodo
         private readonly string directory;
         private readonly JavaScriptSerializer serializer;
         private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
+        // Digest of the exact bytes this session read or published, including any
+        // legacy encoding. A missing file is a distinct baseline for a first save.
+        private string committedDigest;
+        private string recoveryDigest;
 
         public TodoStore(string directory)
         {
@@ -26,8 +31,10 @@ namespace CornerTodo
         public string LoadWarning { get; private set; }
         public bool RecoveryRequired { get; private set; }
 
-        internal void AcceptCommittedRecovery()
+        internal void AcceptCommittedRecovery(string digest)
         {
+            committedDigest = digest;
+            recoveryDigest = null;
             RecoveryRequired = false;
             LoadWarning = null;
         }
@@ -38,23 +45,28 @@ namespace CornerTodo
             string backupPath = DataFilePath + ".bak";
             bool hasMain = File.Exists(DataFilePath);
             bool hasBackup = File.Exists(backupPath);
-            if (!hasMain && !hasBackup) { RecoveryRequired = false; return new TodoState(); }
+            if (!hasMain && !hasBackup) { AcceptCommittedRecovery(null); return new TodoState(); }
 
             TodoState state;
-            string mainError = null;
-            if (hasMain && TryRead(DataFilePath, out state, out mainError)) { RecoveryRequired = false; return state; }
+            string mainError = null, mainDigest = null;
+            if (hasMain && TryRead(DataFilePath, out state, out mainError, out mainDigest))
+            {
+                AcceptCommittedRecovery(mainDigest);
+                return state;
+            }
 
             string preservedMain = hasMain ? PreserveDamagedFile(DataFilePath) : null;
-            string backupError = null;
-            if (hasBackup && TryRead(backupPath, out state, out backupError))
+            string backupError = null, backupDigest;
+            if (hasBackup && TryRead(backupPath, out state, out backupError, out backupDigest))
             {
-                RecoveryRequired = false;
+                AcceptCommittedRecovery(mainDigest);
+                recoveryDigest = backupDigest;
                 LoadWarning = hasMain
                     ? "待办数据损坏，已从上一次备份恢复。损坏文件保留在：" + preservedMain
                     : "待办数据文件缺失，已从上一次备份恢复。";
                 try
                 {
-                    WriteAtomic(state, false);
+                    WriteAtomic(state);
                 }
                 catch (IOException error)
                 {
@@ -81,7 +93,7 @@ namespace CornerTodo
         public void Save(TodoState state)
         {
             if (RecoveryRequired) throw new InvalidOperationException("数据尚未恢复，已暂停保存。请先从“导入旧数据”恢复或选择新建清单。");
-            WriteAtomic(state, true);
+            WriteAtomic(state);
         }
 
         internal byte[] SerializeDocument(TodoState state)
@@ -90,9 +102,43 @@ namespace CornerTodo
             return Utf8.GetBytes(serializer.Serialize(ToJson(state)));
         }
 
-        private void WriteAtomic(TodoState state, bool keepPrevious)
+        // A directory-local file handle serializes commits even when a junction
+        // or mapped drive gives two processes different path-based instance IDs.
+        // A remnant after a power loss can be locked again without deleting it.
+        internal static FileStream AcquireWriter(string directory)
+        {
+            string path = Path.Combine(directory, ".todos.write.lock");
+            try
+            {
+                if (File.Exists(path))
+                    return new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                return new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
+            }
+            catch (IOException error)
+            {
+                throw new IOException("无法独占待办数据目录，请确认其他程序没有在保存，然后重试。", error);
+            }
+        }
+
+        internal static string DocumentDigest(byte[] bytes)
+        {
+            using (var hash = SHA256.Create()) return Convert.ToBase64String(hash.ComputeHash(bytes));
+        }
+
+        private static string ReadDigest(string path)
+        {
+            try
+            {
+                using (var stream = File.OpenRead(path))
+                using (var hash = SHA256.Create()) return Convert.ToBase64String(hash.ComputeHash(stream));
+            }
+            catch (FileNotFoundException) { return null; }
+        }
+
+        private void WriteAtomic(TodoState state)
         {
             byte[] bytes = SerializeDocument(state);
+            string digest = DocumentDigest(bytes);
             Directory.CreateDirectory(directory);
             string temporaryPath = Path.Combine(directory, ".todos-" + Guid.NewGuid().ToString("N") + ".tmp");
             try
@@ -103,15 +149,20 @@ namespace CornerTodo
                     stream.Flush(true);
                 }
 
-                if (File.Exists(DataFilePath))
+                using (AcquireWriter(directory))
                 {
-                    // File.Replace changes the destination atomically; a failed replacement
-                    // leaves the previous data intact. Never delete the destination first.
-                    File.Replace(temporaryPath, DataFilePath, keepPrevious ? DataFilePath + ".bak" : null);
-                }
-                else
-                {
-                    File.Move(temporaryPath, DataFilePath);
+                    string backupPath = DataFilePath + ".bak";
+                    if (ReadDigest(DataFilePath) != committedDigest ||
+                        ((committedDigest == null || recoveryDigest != null) && ReadDigest(backupPath) != recoveryDigest))
+                        throw new IOException("待办数据已在其他位置更改，本次未覆盖。请先保留正在编辑的内容，退出并重新打开待办后再试。");
+                    // If automatic repair failed, the first later save must still
+                    // preserve the healthy backup instead of rotating a corrupt main.
+                    if (committedDigest != null)
+                        File.Replace(temporaryPath, DataFilePath, recoveryDigest == null ? backupPath : null);
+                    else
+                        File.Move(temporaryPath, DataFilePath);
+                    committedDigest = digest;
+                    recoveryDigest = null;
                 }
             }
             finally
@@ -122,10 +173,16 @@ namespace CornerTodo
             }
         }
 
-        private bool TryRead(string path, out TodoState state, out string error)
+        private bool TryRead(string path, out TodoState state, out string error, out string digest)
         {
-            using (var reader = new StreamReader(path, Utf8, true))
-                return TryReadDocument(reader, out state, out error);
+            using (var stream = File.OpenRead(path))
+            {
+                // Keep the same read handle while hashing and parsing the document.
+                using (var hash = SHA256.Create()) digest = Convert.ToBase64String(hash.ComputeHash(stream));
+                stream.Position = 0;
+                using (var reader = new StreamReader(stream, Utf8, true))
+                    return TryReadDocument(reader, out state, out error);
+            }
         }
 
         // Reads a supplied snapshot, without running Load's repair/write-back steps.
@@ -177,6 +234,8 @@ namespace CornerTodo
                     { "FileLinks", FileLinkRules.Normalize(item.FileLinks) },
                     { "IsImportant", item.IsImportant }, { "IsCompleted", item.IsCompleted },
                     { "CreatedAt", DateText(item.CreatedAt) },
+                    { "PlannedStart", item.PlannedStart.HasValue ? DateText(item.PlannedStart.Value) : null },
+                    { "HasStartTime", item.HasStartTime }, { "Progress", item.Progress },
                     { "CompletedAt", item.CompletedAt.HasValue ? DateText(item.CompletedAt.Value) : null },
                     { "HasDeadline", item.HasDeadline },
                     { "DueDate", item.HasDeadline ? DateText(item.DueDate) : null }, { "HasTime", item.HasTime },
@@ -197,6 +256,8 @@ namespace CornerTodo
                     { "Id", rule.Id }, { "Text", rule.Text }, { "Notes", rule.Notes ?? "" }, { "Priority", (int)rule.Priority },
                     { "FileLinks", FileLinkRules.Normalize(rule.FileLinks) },
                     { "IsImportant", rule.IsImportant },
+                    { "TrackProgress", rule.TrackProgress }, { "HasPlannedStart", rule.HasPlannedStart },
+                    { "HasStartTime", rule.HasStartTime }, { "StartTimeTicks", rule.StartTimeTicks },
                     { "HasDeadline", rule.HasDeadline }, { "HasTime", rule.HasTime },
                     { "DeadlineOffsetDays", rule.DeadlineOffsetDays }, { "DeadlineTimeTicks", rule.DeadlineTimeTicks },
                     { "IsPaused", rule.IsPaused }, { "IsStopped", rule.IsStopped },
@@ -206,6 +267,7 @@ namespace CornerTodo
                     { "PreparedOccurrences", rule.PreparedOccurrences.ConvertAll(CalendarDateText) },
                     { "Recurrence", new Dictionary<string, object> {
                         { "Frequency", (int)repeat.Frequency }, { "WeekDays", repeat.WeekDays },
+                        { "Workdays", (int)repeat.Workdays }, { "WeekdaysOnly", repeat.WeekdaysOnly },
                         { "IntervalDays", repeat.IntervalDays }, { "SelectedDates", repeat.SelectedDates.ConvertAll(CalendarDateText) },
                         { "DayOfMonth", repeat.DayOfMonth }, { "UseLastDay", repeat.UseLastDay }, { "StartDate", CalendarDateText(repeat.StartDate) }
                     } }
@@ -227,6 +289,7 @@ namespace CornerTodo
                         { "FloatingAutoExpand", settings.FloatingAutoExpand },
                         { "EdgeAutoHide", settings.EdgeAutoHide },
                         { "SortMode", (int)settings.SortMode },
+                        { "ProgressMode", (int)settings.ProgressMode }, { "QuadrantOverview", settings.QuadrantOverview },
                         { "QuadrantUrgentHours", QuadrantRules.NormalizeUrgentHours(settings.QuadrantUrgentHours) },
                         { "Appearance", new Dictionary<string, object>
                             {
@@ -277,6 +340,8 @@ namespace CornerTodo
                     Priority = ReadPriority(item),
                     IsImportant = item.TryGetValue("IsImportant", out value) && value is bool && (bool)value,
                     CreatedAt = RequiredDate(item, "CreatedAt"),
+                    PlannedStart = OptionalDate(item, "PlannedStart"), HasStartTime = Boolean(item, "HasStartTime", false),
+                    Progress = item.TryGetValue("Progress", out value) && value != null ? (int?)Integer(item,"Progress",0) : null,
                     HasDeadline = hasDeadline,
                     DueDate = hasDeadline ? RequiredDate(item, "DueDate") : DateTime.MinValue,
                     IsCompleted = Boolean(item, "IsCompleted", false),
@@ -310,11 +375,14 @@ namespace CornerTodo
                         IsImportant = fields.TryGetValue("IsImportant", out value) && value is bool && (bool)value,
                         HasTime = Boolean(fields, "HasTime", false), DeadlineOffsetDays = Integer(fields, "DeadlineOffsetDays", 0),
                         DeadlineTimeTicks = LongInteger(fields, "DeadlineTimeTicks", 0),
+                        TrackProgress = Boolean(fields, "TrackProgress", false), HasPlannedStart = Boolean(fields, "HasPlannedStart", false),
+                        HasStartTime = Boolean(fields, "HasStartTime", false), StartTimeTicks = LongInteger(fields, "StartTimeTicks", 0),
                         IsPaused = Boolean(fields, "IsPaused", false), IsStopped = Boolean(fields, "IsStopped", false),
                         ReminderEnabled = Boolean(fields, "ReminderEnabled", false), ReminderMinutesBefore = Integer(fields, "ReminderMinutesBefore", 0),
                         ReminderSetAt = OptionalDate(fields, "ReminderSetAt"),
                         Recurrence = new RecurrenceOptions {
                             Frequency = (RecurrenceFrequency)Integer(repeat, "Frequency", 0),
+                            Workdays = (WorkdayMode)Integer(repeat, "Workdays", 0), WeekdaysOnly = Boolean(repeat, "WeekdaysOnly", false),
                             IntervalDays = Integer(repeat, "IntervalDays", 1),
                             WeekDays = Integer(repeat, "WeekDays", 2), DayOfMonth = Integer(repeat, "DayOfMonth", 1),
                             UseLastDay = Boolean(repeat, "UseLastDay", false), StartDate = RequiredDate(repeat, "StartDate")
@@ -350,6 +418,9 @@ namespace CornerTodo
                 // An optional display preference must not discard otherwise valid
                 // tasks. Old, missing or malformed values keep auto-hide disabled.
                 state.Settings.EdgeAutoHide = settings.TryGetValue("EdgeAutoHide", out value) && value is bool && (bool)value;
+                state.Settings.QuadrantOverview = settings.TryGetValue("QuadrantOverview", out value) && value is bool && (bool)value;
+                state.Settings.ProgressMode = settings.TryGetValue("ProgressMode", out value) && value is int && Enum.IsDefined(typeof(ProgressDisplay), value)
+                    ? (ProgressDisplay)(int)value : ProgressDisplay.Automatic;
                 state.Settings.SortMode = settings.TryGetValue("SortMode", out value) && value is int && Enum.IsDefined(typeof(TaskSortMode), value)
                     ? (TaskSortMode)(int)value : TaskSortMode.Deadline;
                 state.Settings.QuadrantUrgentHours = settings.TryGetValue("QuadrantUrgentHours", out value) && value is int
@@ -407,6 +478,8 @@ namespace CornerTodo
             Dictionary<string, RecurringTaskRule> ruleLookup = new Dictionary<string, RecurringTaskRule>(StringComparer.Ordinal);
             foreach (RecurringTaskRule rule in state.RecurringRules) {
                 RecurringTasks.Validate(rule);
+                if (state.Version < 8 && (rule.TrackProgress || rule.HasPlannedStart || rule.Recurrence.Workdays != WorkdayMode.None))
+                    throw new InvalidDataException("旧格式不能保存工作日规则或计划进度。");
                 if (state.Version < 7 && (rule.Recurrence.Frequency == RecurrenceFrequency.SelectedDates || rule.Recurrence.IntervalDays != 1))
                     throw new InvalidDataException("旧格式不能保存自定义重复日期或天数间隔。");
                 if (state.Version < 4 && (rule.ReminderEnabled || rule.PreparedOccurrences.Count > 0)) throw new InvalidDataException("旧格式不能保存提醒计划或提前生成的周期。");
@@ -423,6 +496,10 @@ namespace CornerTodo
                 if (!ids.Add(item.Id)) throw new InvalidDataException("待办项标识重复。");
                 if (!Enum.IsDefined(typeof(TaskPriority), item.Priority)) throw new InvalidDataException("待办项优先级无效。");
                 FileLinkRules.Normalize(item.FileLinks);
+                if (state.Version < 8 && (item.PlannedStart.HasValue || item.Progress.HasValue))
+                    throw new InvalidDataException("旧格式不能保存计划开始时间或完成进度。");
+                if (item.Progress < 0 || item.Progress >= 100) throw new InvalidDataException("保存的完成进度无效。");
+                TodoRules.ValidateStart(item.PlannedStart, item.HasStartTime, item.HasDeadline, item.DueDate, item.HasTime);
                 if (item.CreatedAt == DateTime.MinValue || (item.HasDeadline && item.DueDate == DateTime.MinValue))
                     throw new InvalidDataException("待办项缺少创建时间或截止日期。");
                 if (!item.HasDeadline && (state.Version == 1 || item.DueDate != DateTime.MinValue || item.HasTime || item.DeadlineSetAt.HasValue))
@@ -446,6 +523,7 @@ namespace CornerTodo
             }
             WidgetSettings settings = state.Settings;
             if (!Enum.IsDefined(typeof(TaskSortMode), settings.SortMode)) throw new InvalidDataException("排序方式无效。");
+            if (!Enum.IsDefined(typeof(ProgressDisplay), settings.ProgressMode)) throw new InvalidDataException("进度显示方式无效。");
             if (!Finite(settings.Width) || !Finite(settings.Height) || settings.Width <= 0 || settings.Height <= 0)
                 throw new InvalidDataException("窗口宽高必须为有效正数。");
             if ((settings.Left.HasValue && !Finite(settings.Left.Value)) || (settings.Top.HasValue && !Finite(settings.Top.Value)))

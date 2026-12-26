@@ -43,13 +43,15 @@ namespace CornerTodo
 
     internal sealed class MigrationResult
     {
-        public MigrationResult(TodoState state, string backupDirectory)
+        public MigrationResult(TodoState state, string backupDirectory, string committedDigest)
         {
             State = state;
             BackupDirectory = backupDirectory;
+            CommittedDigest = committedDigest;
         }
         public TodoState State { get; private set; }
         public string BackupDirectory { get; private set; }
+        public string CommittedDigest { get; private set; }
     }
 
     internal sealed partial class DataMigrationService
@@ -187,15 +189,21 @@ namespace CornerTodo
             try
             {
                 WriteVerified(staged, bytes);
+                var result = new MigrationResult(replacement, archive, TodoStore.DocumentDigest(bytes));
                 if (source != null) CheckUnchanged(sourceInfo, ReadSnapshot(sourceInfo.DirectoryPath));
-                CheckUnchanged(currentInfo, ReadSnapshot(currentDirectory, currentInfo.IsDamaged));
-                // A single atomic change publishes the prevalidated bytes. A damaged main
-                // must never replace a known-good rolling backup.
-                if (current.Main != null)
-                    File.Replace(staged, target, current.Info.FromBackup || current.Info.IsDamaged ? null : target + ".bak", true);
-                else
-                    File.Move(staged, target);
-                return new MigrationResult(replacement, archive);
+                // Coordinate the last check and replacement with ordinary saves.
+                // Return this commit's digest even if the file changes again before
+                // the UI adopts the imported snapshot.
+                using (TodoStore.AcquireWriter(currentDirectory))
+                {
+                    CheckUnchanged(currentInfo, ReadSnapshot(currentDirectory, currentInfo.IsDamaged));
+                    // A damaged main must never replace a known-good rolling backup.
+                    if (current.Main != null)
+                        File.Replace(staged, target, current.Info.FromBackup || current.Info.IsDamaged ? null : target + ".bak", true);
+                    else
+                        File.Move(staged, target);
+                }
+                return result;
             }
             finally
             {
@@ -301,9 +309,8 @@ namespace CornerTodo
                             if (length == 0) throw new EndOfStreamException("读取待办数据时文件发生变化。");
                             offset += length;
                         }
-                        using (var hash = SHA256.Create())
-                            return new DataDocument { Bytes = bytes, Modified = File.GetLastWriteTime(path),
-                                Digest = Convert.ToBase64String(hash.ComputeHash(bytes)) };
+                        return new DataDocument { Bytes = bytes, Modified = File.GetLastWriteTime(path),
+                            Digest = TodoStore.DocumentDigest(bytes) };
                     }
                 }
                 catch (FileNotFoundException) { return null; }

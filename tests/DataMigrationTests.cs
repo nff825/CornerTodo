@@ -27,6 +27,7 @@ internal static class DataMigrationTests
             RecoverDamagedDestination();
             LongDirectories();
             StalePreviews();
+            ConcurrentImportAndSave();
             RunningSourceAndFailedCommit();
             OverlapIsRejected();
             Console.WriteLine("Data migration: {0} checks passed.", checks);
@@ -231,6 +232,39 @@ internal static class DataMigrationTests
         Check(store.Load().Items.Count == 1 && Directory.GetFiles(current, ".import-*.tmp").Length == 0,
             "Failed replace left partial data.");
         Check(service.Import(old, target).State.Items.Count == 4, "Retry failed after a recoverable error.");
+    }
+
+    private static void ConcurrentImportAndSave()
+    {
+        string current = Folder("import-concurrent"), source = Folder("import-winner");
+        var active = new TodoStore(current);
+        active.Save(Example(1));
+        var stale = new TodoSession(active, active.Load(), false);
+        new TodoStore(source).Save(Example(2));
+        var migration = new DataMigrationService(current);
+        var previous = migration.Inspect(current);
+        var requested = migration.Inspect(source);
+        using (TodoStore.AcquireWriter(current))
+        {
+            bool refused = false;
+            try { migration.Import(requested, previous); }
+            catch (IOException) { refused = true; }
+            catch (UnauthorizedAccessException) { refused = true; }
+            Check(refused && migration.Inspect(current).TaskCount == 1, "Import bypassed the data writer lock.");
+        }
+        MigrationResult published = migration.Import(requested, previous);
+        Expect<IOException>(() => stale.SetAlwaysOnTop(false));
+        Check(stale.Snapshot().Settings.AlwaysOnTop && stale.Snapshot().Items.Count == 1,
+            "A conflict advanced stale in-memory state.");
+
+        // A second process can save between commit and adoption of the UI result.
+        var external = new TodoStore(current);
+        external.Load();
+        external.Save(Example(3));
+        stale.AdoptSavedState(published.State);
+        active.AcceptCommittedRecovery(published.CommittedDigest);
+        Expect<IOException>(() => stale.SetAlwaysOnTop(false));
+        Check(active.Load().Items.Count == 3, "A late import acknowledgement accepted unrelated external data.");
     }
 
     private static TodoState Example(int count)
