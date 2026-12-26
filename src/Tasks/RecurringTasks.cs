@@ -5,12 +5,18 @@ using System.Linq;
 
 namespace CornerTodo
 {
-    public enum RecurrenceFrequency { Daily = 1, Weekly = 2, Monthly = 3 }
+    public enum RecurrenceFrequency { Daily = 1, Weekly = 2, Monthly = 3, SelectedDates = 4 }
 
     public sealed class RecurrenceOptions
     {
-        public RecurrenceOptions() { Frequency = RecurrenceFrequency.Daily; WeekDays = 2; DayOfMonth = 1; StartDate = DateTime.Today; }
+        public RecurrenceOptions()
+        {
+            Frequency = RecurrenceFrequency.Daily; IntervalDays = 1; WeekDays = 2; DayOfMonth = 1;
+            StartDate = DateTime.Today; SelectedDates = new List<DateTime>();
+        }
         public RecurrenceFrequency Frequency { get; set; }
+        public int IntervalDays { get; set; }
+        public List<DateTime> SelectedDates { get; set; }
         // Sunday is bit 0, Monday bit 1, ... Saturday bit 6.
         public int WeekDays { get; set; }
         public int DayOfMonth { get; set; }
@@ -60,6 +66,7 @@ namespace CornerTodo
         {
             if (source == null) return null;
             return new RecurrenceOptions { Frequency = source.Frequency, WeekDays = source.WeekDays,
+                IntervalDays = source.IntervalDays, SelectedDates = source.SelectedDates == null ? null : new List<DateTime>(source.SelectedDates),
                 DayOfMonth = source.DayOfMonth, UseLastDay = source.UseLastDay, StartDate = source.StartDate };
         }
 
@@ -85,6 +92,20 @@ namespace CornerTodo
             if (options.WeekDays < 0 || options.WeekDays > 127 || (options.Frequency == RecurrenceFrequency.Weekly && options.WeekDays == 0))
                 throw new ArgumentException("每周重复至少选择一个星期。");
             if (options.DayOfMonth < 1 || options.DayOfMonth > 31) throw new ArgumentException("每月日期须为1至31日。");
+            if (options.IntervalDays < 1) throw new ArgumentException("重复间隔须为正整数天。");
+            if (options.Frequency == RecurrenceFrequency.SelectedDates) {
+                if (options.SelectedDates == null || options.SelectedDates.Count == 0)
+                    throw new ArgumentException("请至少选择一个重复日期。");
+                if (options.StartDate != options.SelectedDates[0]) throw new ArgumentException("首个选定日期须与开始日期一致。");
+                DateTime previous = DateTime.MinValue;
+                foreach (DateTime date in options.SelectedDates) {
+                    if (date <= previous || date.TimeOfDay != TimeSpan.Zero || date.Kind == DateTimeKind.Utc)
+                        throw new ArgumentException("指定日期须为按先后排列且不重复的本地日期。");
+                    previous = date;
+                }
+            } else if (options.SelectedDates == null || options.SelectedDates.Count != 0) {
+                throw new ArgumentException("仅指定日期规则可保存日期列表。");
+            }
         }
 
         public static void Validate(RecurringTaskRule rule)
@@ -100,6 +121,9 @@ namespace CornerTodo
                 throw new ArgumentException("无截止日期规则不能保存截止间隔或具体时刻。");
             if (!rule.HasTime && rule.DeadlineTimeTicks != 0) throw new ArgumentException("未设置具体时刻的规则不能保存时间。");
             if (rule.HasDeadline && rule.Recurrence.StartDate.Date > LatestDate(rule)) throw new ArgumentException("开始日期和截止间隔超出日期范围。");
+            if (rule.HasDeadline && rule.Recurrence.Frequency == RecurrenceFrequency.SelectedDates &&
+                rule.Recurrence.SelectedDates[rule.Recurrence.SelectedDates.Count - 1] > LatestDate(rule))
+                throw new ArgumentException("末个选定日期的截止时间超出日期范围。");
             if (rule.ProcessedThrough.HasValue && (rule.ProcessedThrough.Value.TimeOfDay != TimeSpan.Zero || rule.ProcessedThrough.Value.Kind == DateTimeKind.Utc))
                 throw new ArgumentException("重复规则处理进度必须为本地日期。");
             ReminderRules.ValidateRule(rule);
@@ -114,7 +138,10 @@ namespace CornerTodo
         public static string Label(RecurrenceOptions options)
         {
             if (options == null) return "";
-            if (options.Frequency == RecurrenceFrequency.Daily) return "每日";
+            if (options.Frequency == RecurrenceFrequency.Daily)
+                return options.IntervalDays == 1 ? "每日" : "每 " + options.IntervalDays.ToString(CultureInfo.InvariantCulture) + " 天";
+            if (options.Frequency == RecurrenceFrequency.SelectedDates)
+                return "指定日期（" + options.SelectedDates.Count.ToString(CultureInfo.InvariantCulture) + " 天）";
             if (options.Frequency == RecurrenceFrequency.Monthly)
                 return options.UseLastDay ? "每月最后一天" : "每月" + options.DayOfMonth.ToString(CultureInfo.InvariantCulture) + "日";
             string[] names = { "日", "一", "二", "三", "四", "五", "六" };
@@ -141,7 +168,14 @@ namespace CornerTodo
                 DateTime afterCursor = rule.ProcessedThrough.Value.Date.AddDays(1);
                 if (afterCursor > from) from = afterCursor;
             }
-            return NextOnOrAfter(rule, from);
+            DateTime? next = NextOnOrAfter(rule, from);
+            if (rule.PreparedOccurrences.Count == 0) return next;
+            var prepared = new HashSet<DateTime>(rule.PreparedOccurrences);
+            while (next.HasValue && prepared.Contains(next.Value)) {
+                if (next.Value == DateTime.MaxValue.Date) return null;
+                next = NextOnOrAfter(rule, next.Value.AddDays(1));
+            }
+            return next;
         }
 
         internal static DateTime? PendingStart(RecurringTaskRule rule)
@@ -162,7 +196,16 @@ namespace CornerTodo
             if (from < options.StartDate.Date) from = options.StartDate.Date;
             DateTime last = LatestDate(rule);
             if (from > last) return null;
-            if (options.Frequency == RecurrenceFrequency.Daily) return from;
+            if (options.Frequency == RecurrenceFrequency.Daily) {
+                int remainder = (from - options.StartDate.Date).Days % options.IntervalDays;
+                int advance = remainder == 0 ? 0 : options.IntervalDays - remainder;
+                return advance <= (last - from).Days ? (DateTime?)from.AddDays(advance) : null;
+            }
+            if (options.Frequency == RecurrenceFrequency.SelectedDates) {
+                int index = options.SelectedDates.BinarySearch(from);
+                if (index < 0) index = ~index;
+                return index < options.SelectedDates.Count && options.SelectedDates[index] <= last ? (DateTime?)options.SelectedDates[index] : null;
+            }
             if (options.Frequency == RecurrenceFrequency.Weekly) {
                 for (int count = 0; count < 7 && from <= last; count++) {
                     if ((options.WeekDays & (1 << (int)from.DayOfWeek)) != 0) return from;
@@ -188,7 +231,15 @@ namespace CornerTodo
             if (from > to) return 0;
             RecurrenceOptions options = rule.Recurrence;
             long days = (long)(to - from).TotalDays + 1;
-            if (options.Frequency == RecurrenceFrequency.Daily) return days;
+            if (options.Frequency == RecurrenceFrequency.Daily) {
+                DateTime? first = NextOnOrAfter(rule, from);
+                return first.HasValue && first.Value <= to ? (to - first.Value).Days / options.IntervalDays + 1 : 0;
+            }
+            if (options.Frequency == RecurrenceFrequency.SelectedDates) {
+                int first = options.SelectedDates.BinarySearch(from);
+                int last = options.SelectedDates.BinarySearch(to);
+                return (last < 0 ? ~last : last + 1) - (first < 0 ? ~first : first);
+            }
             if (options.Frequency == RecurrenceFrequency.Weekly) {
                 int selected = 0;
                 for (int bit = 0; bit < 7; bit++) if ((options.WeekDays & (1 << bit)) != 0) selected++;

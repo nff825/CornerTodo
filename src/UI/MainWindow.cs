@@ -298,7 +298,9 @@ namespace CornerTodo
             var readable = new MenuItem { Header = "恢复清晰浅色" };
             readable.Click += delegate {
                 AppearanceSettings light = AppearanceSettings.CreateLight();
-                light.TextScale = AppearanceSettings.Normalize(state.Settings.Appearance).TextScale;
+                AppearanceSettings current = AppearanceSettings.Normalize(state.Settings.Appearance);
+                light.TextScale = current.TextScale;
+                light.ShowPanelTitle = current.ShowPanelTitle;
                 TrySaveAppearance(light);
             }; menu.Items.Add(readable);
             menu.Items.Add(new Separator());
@@ -334,7 +336,7 @@ namespace CornerTodo
             menu.Items.Add(loginStartup); menu.Items.Add(repairStartup);
             var reset = new MenuItem { Header = "恢复右上角位置" }; reset.Click += delegate { ResetPosition(); }; menu.Items.Add(reset);
             var help = new MenuItem { Header = "使用说明" }; help.Click += delegate {
-                ShowModal("点击圆圈切换完成状态；双击事项或右键编辑。\n有备注的事项显示备注图标，点击即可查看或修改。\n具体时刻可分别点选小时和分钟，也支持键盘输入，使用24小时制。\n细线表示已用时间，鼠标悬停可看百分比；满格表示到期，不代表完成。\n优先级可选高、中、低；列表顶部可切换截止时间优先或优先级优先。\n显示方式默认仅在桌面，可从菜单自行开启悬浮在其他窗口上方。\n桌面与悬浮分别保存‘随截止时间扩大’设置，悬浮默认以常态尺寸显示。\n拖动标题调整位置；关闭当前模式的自动扩大后，可调整常态大小。\n贴边自动收起默认关闭：开启后拖至主屏右侧，鼠标离开后收起。\n点击胶囊展开；编辑或菜单打开时不收起；拖离边缘可取消贴边。\n胶囊沿用当前显示方式；收起期间到期不会自动弹出。\n可通过‘恢复右上角位置’或再次双击程序找回，保持已选显示方式。\n紧急事项：距截止不超过6小时；开启自动扩大时，逾期事项展开保持最大面板。\n自动扩展以右上角为锚点，最大占桌面宽度的一半、高度约72%。\n仅日期的事项到当天结束后才逾期。\n开机自启默认关闭，可在菜单自行开启，仅当前账号登录后启动。\n退出仅关闭本次运行；移动程序后请更新自启位置。\n\n数据自动保存在：\n" + store.DataFilePath, "桌面待办", MessageBoxButton.OK, MessageBoxImage.Information, MessageBoxResult.OK);
+                ShowModal("点击圆圈切换完成状态；双击事项或右键编辑。\n有备注的事项显示备注图标，点击即可查看或修改。\n具体时刻可分别点选小时和分钟，也支持键盘输入，使用24小时制。\n细线表示已用时间，鼠标悬停可看百分比；满格表示到期，不代表完成。\n优先级可选高、中、低；列表顶部可切换截止时间优先或优先级优先。\n显示方式默认仅在桌面，可从菜单自行开启悬浮在其他窗口上方。\n桌面与悬浮分别保存‘随截止时间扩大’设置，悬浮默认以常态尺寸显示。\n拖动面板顶部空白处调整位置；关闭当前模式的自动扩大后，可调整常态大小。\n贴边自动收起默认关闭：开启后拖至主屏右侧，鼠标离开后收起。\n点击胶囊展开；编辑或菜单打开时不收起；拖离边缘可取消贴边。\n胶囊沿用当前显示方式；收起期间到期不会自动弹出。\n可通过‘恢复右上角位置’或再次双击程序找回，保持已选显示方式。\n紧急事项：距截止不超过6小时；开启自动扩大时，逾期事项展开保持最大面板。\n自动扩展以右上角为锚点，最大占桌面宽度的一半、高度约72%。\n仅日期的事项到当天结束后才逾期。\n开机自启默认关闭，可在菜单自行开启，仅当前账号登录后启动。\n退出仅关闭本次运行；移动程序后请更新自启位置。\n\n数据自动保存在：\n" + store.DataFilePath, "桌面待办", MessageBoxButton.OK, MessageBoxImage.Information, MessageBoxResult.OK);
             }; menu.Items.Add(help);
             menu.Items.Add(new Separator()); var quit = new MenuItem { Header = "退出待办" }; quit.Click += delegate { applicationInteraction.RequestExit(); }; menu.Items.Add(quit);
             TrackMenu(menu); return menu;
@@ -558,7 +560,7 @@ namespace CornerTodo
                 else editor.WindowStartupLocation = WindowStartupLocation.CenterOwner;
                 if (ShowChildDialog(editor, parent) == true)
                 {
-                    if (savedRecurrence) ShowStatus(futureOnly ? "重复规则已保存，将按开始日期生成；可在“管理重复任务”查看。" : "重复规则已保存，已有事项与完成历史保留。");
+                    if (savedRecurrence) ShowStatus(futureOnly ? "重复规则已保存，可在“管理重复任务”查看生成日期。" : "重复规则已保存，已有事项与完成历史保留。");
                     else panel.StatusText.Visibility = Visibility.Collapsed;
                     Render();
                 }
@@ -643,7 +645,7 @@ namespace CornerTodo
                         };
                     }
                     return saved;
-                }, RecurringTasks.Copy(rule.Recurrence), true, state.Settings.QuadrantUrgentHours, fileLinkService);
+                }, RecurringTasks.Copy(rule.Recurrence), true, state.Settings.QuadrantUrgentHours, fileLinkService, rule);
                 editor.SaveErrorProvider = delegate { return saveError; };
                 FitPanelDialog(editor);
                 if (ShowChildDialog(editor) == true) { state = session.Snapshot(); Render(); ShowStatus("后续规则已更新，已生成事项与完成历史保持原样。"); }

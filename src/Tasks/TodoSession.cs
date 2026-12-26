@@ -198,6 +198,8 @@ namespace CornerTodo
         private static bool SameRecurrenceSchedule(RecurrenceOptions first, RecurrenceOptions second)
         {
             if (first.Frequency != second.Frequency || first.StartDate != second.StartDate) return false;
+            if (first.Frequency == RecurrenceFrequency.Daily) return first.IntervalDays == second.IntervalDays;
+            if (first.Frequency == RecurrenceFrequency.SelectedDates) return first.SelectedDates.SequenceEqual(second.SelectedDates);
             if (first.Frequency == RecurrenceFrequency.Weekly) return first.WeekDays == second.WeekDays;
             if (first.Frequency == RecurrenceFrequency.Monthly)
                 return first.UseLastDay == second.UseLastDay && (first.UseLastDay || first.DayOfMonth == second.DayOfMonth);
@@ -250,7 +252,14 @@ namespace CornerTodo
         private static RecurringTaskRule RuleFromDraft(string id, TaskDraft input, DateTime stamp)
         {
             RecurrenceOptions options = RecurringTasks.Copy(input.Recurrence);
+            if (options.Frequency == RecurrenceFrequency.SelectedDates && options.SelectedDates != null && options.SelectedDates.Count > 0) {
+                options.SelectedDates = options.SelectedDates.Distinct().OrderBy(date => date).ToList();
+                options.StartDate = options.SelectedDates[0];
+            }
             RecurringTasks.Validate(options);
+            options.StartDate = RecurringTasks.LocalDate(options.StartDate);
+            if (options.Frequency == RecurrenceFrequency.SelectedDates)
+                options.SelectedDates = options.SelectedDates.ConvertAll(RecurringTasks.LocalDate);
             DateTime localDue = input.DueDate.Kind == DateTimeKind.Utc ? input.DueDate.ToLocalTime() : input.DueDate;
             int offset = input.HasDeadline ? (int)(localDue.Date - options.StartDate.Date).TotalDays : 0;
             if (offset < 0) throw new ArgumentException("重复事项的截止日期不能早于开始日期。");

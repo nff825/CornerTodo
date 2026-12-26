@@ -120,10 +120,10 @@ internal static class FileLinkTests
             edited.ReminderPlanId == old.ReminderPlanId && edited.ReminderSetAt == old.ReminderSetAt,
             "Editing associations or text reset the scheduling origin or reminder plan.");
         TodoState restarted = new TodoStore(Path.GetDirectoryName(store.DataFilePath)).Load();
-        Assert(restarted.Version == 6 && restarted.Items.Single().FileLinks.SequenceEqual(original), "File references did not survive a real save/reopen.");
+        Assert(restarted.Version == TodoState.CurrentVersion && restarted.Items.Single().FileLinks.SequenceEqual(original), "File references did not survive a real save/reopen.");
         var codec = new JavaScriptSerializer();
         var json = (IDictionary<string, object>)codec.DeserializeObject(File.ReadAllText(store.DataFilePath));
-        Assert((int)json["Version"] == 6, "Saved references did not upgrade to schema six.");
+        Assert((int)json["Version"] == TodoState.CurrentVersion, "Saved references did not upgrade to the current schema.");
         session.SetCompleted(old.Id, true); session.SetCompleted(old.Id, false);
         Assert(Only(session).FileLinks.SequenceEqual(original), "Completion or restoration dropped associations.");
         using (var locked = new FileStream(store.DataFilePath, FileMode.Open, FileAccess.Read, FileShare.Read)) {
@@ -190,7 +190,7 @@ internal static class FileLinkTests
             File.WriteAllText(file, legacy, new UTF8Encoding(false)); byte[] bytes = File.ReadAllBytes(file);
             TodoState state = store.Load();
             Assert(state.Items.Count == 1, "Legacy schema " + version + " fixture did not load: " + store.LoadWarning);
-            Assert(state.Version == 6 && state.Items.Single().FileLinks.Count == 0 && store.LoadWarning == null,
+            Assert(state.Version == TodoState.CurrentVersion && state.Items.Single().FileLinks.Count == 0 && store.LoadWarning == null,
                 "An old schema did not migrate to an empty association list.");
             Assert(bytes.SequenceEqual(File.ReadAllBytes(file)) && !File.Exists(file + ".bak"), "Reading an old schema rewrote its original generation.");
             store.Save(state);
@@ -216,7 +216,7 @@ internal static class FileLinkTests
         byte[] saved = File.ReadAllBytes(durable.DataFilePath);
         Throws<ArgumentException>(delegate { durable.Save(invalidMemory); });
         Assert(saved.SequenceEqual(File.ReadAllBytes(durable.DataFilePath)), "An invalid in-memory link replaced the saved generation.");
-        string future = valid.Replace("\"Version\":6", "\"Version\":7");
+        string future = valid.Replace("\"Version\":" + TodoState.CurrentVersion, "\"Version\":" + (TodoState.CurrentVersion + 1));
         File.WriteAllText(durable.DataFilePath, future, new UTF8Encoding(false));
         Throws<NotSupportedException>(delegate { durable.Load(); });
         Assert(File.ReadAllText(durable.DataFilePath) == future, "An unsupported future schema was replaced from an old backup.");

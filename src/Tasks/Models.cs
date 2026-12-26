@@ -68,7 +68,7 @@ namespace CornerTodo
 
     public sealed class TodoState
     {
-        public const int CurrentVersion = 6;
+        public const int CurrentVersion = 7;
 
         public TodoState()
         {

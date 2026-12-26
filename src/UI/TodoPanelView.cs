@@ -69,7 +69,7 @@ namespace CornerTodo
             Header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var titles = new StackPanel();
             TitleText = Theme.Text("待办清单", 25, Theme.Ink); TitleText.FontWeight = FontWeights.Bold;
-            DateText = Theme.Text("", 12, Theme.Muted); DateText.Margin = new Thickness(0, 4, 0, 0);
+            DateText = Theme.Text("", 12, Theme.Muted);
             AttentionText = Theme.Text("", 12, Theme.Muted); AttentionText.Margin = new Thickness(0, 7, 0, 0);
             titles.Children.Add(TitleText); titles.Children.Add(DateText); titles.Children.Add(AttentionText); Header.Children.Add(titles);
             var toolbar = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
@@ -121,7 +121,11 @@ namespace CornerTodo
         internal void Render(TodoState state, DateTime now, bool preview, AppearanceSettings appearancePreview)
         {
             if (state == null) throw new ArgumentNullException("state");
-            ApplyPalette(appearancePreview ?? state.Settings.Appearance);
+            AppearanceSettings appearance = appearancePreview ?? state.Settings.Appearance;
+            ApplyPalette(appearance);
+            bool showTitle = appearance == null || appearance.ShowPanelTitle;
+            TitleText.Visibility = showTitle ? Visibility.Visible : Visibility.Collapsed;
+            DateText.Margin = new Thickness(0, showTitle ? 4 : 0, 0, 0);
             UpdateHeader(state, now, preview);
             double previousScroll = Scroll.VerticalOffset;
             taskList.Render(state, now, Palette);

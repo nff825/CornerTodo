@@ -186,7 +186,7 @@ internal static class ReminderEditorTests
                 using (var host = new Host(editor)) {
                     host.Find<CheckBox>("提醒我").IsChecked = true;
                     host.Find<CheckBox>("重复任务").IsChecked = true;
-                    host.Find<ComboBox>("重复方式").SelectedIndex = 1;
+                    host.Find<RadioButton>("重复方式：按周").IsChecked = true;
                     host.Find<Expander>("展开或收起备注").IsExpanded = true; host.Layout();
                     Assert(editor.Height <= height && host.Fits(host.Find<Button>("保存待办")), "Expanded reminders pushed Save below a small available window.");
                     host.Find<StackPanel>("提醒提前时长设置").BringIntoView(); host.Layout();

@@ -42,7 +42,7 @@ internal static class ViewTests
             Run("Edge capsule counts, palette, reveal requests and restored panel", EdgeCapsuleProjection);
             Assert(application.Windows.Count == 0, "View tests unexpectedly created a Window.");
             TaskEditorTests.Run();
-            RecurringUiTests.Run();
+            RecurringUiTests.Run(args.Length == 0 ? null : args[0]);
             ReminderEditorTests.Run();
             DeadlineCalendarTests.Run();
             DeadlineCalendarUiTests.Run(args.Length == 0 ? null : args[0]);

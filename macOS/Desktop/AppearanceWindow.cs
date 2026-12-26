@@ -9,6 +9,7 @@ namespace CornerTodo.MacDesktop;
 internal sealed class AppearanceWindow : Window
 {
     private readonly Func<AppearanceSettings, bool> save;
+    private readonly AppearanceSettings originalSettings;
     private readonly Action<AppearanceSettings> preview;
     private readonly Slider transparency;
     private readonly TextBlock amount, error;
@@ -17,6 +18,7 @@ internal sealed class AppearanceWindow : Window
     internal AppearanceWindow(AppearanceSettings original, Action<AppearanceSettings> previewAppearance, Func<AppearanceSettings, bool> saveAppearance)
     {
         preview = previewAppearance; save = saveAppearance;
+        originalSettings = AppearanceSettings.Normalize(original);
         Title = "外观设置"; Width = 450; Height = 580; MinWidth = 320; MinHeight = 300;
         ShowInTaskbar = false; CanResize = false; WindowStartupLocation = WindowStartupLocation.CenterOwner; Ui.Style(this);
         var root = new Grid { Margin = new Thickness(24), RowDefinitions = new RowDefinitions("Auto,*,Auto,Auto") };
@@ -57,8 +59,12 @@ internal sealed class AppearanceWindow : Window
             if (text.Length != 7 || text[0] != '#' || !text.Skip(1).All(Uri.IsHexDigit)) throw new InvalidOperationException("颜色请使用 #RRGGBB 格式，例如 #193C50。");
             return text.ToUpperInvariant();
         }
-        return new AppearanceSettings { BackgroundTransparency = transparency.Value, BackgroundColor = Color(backgroundColor),
-            PrimaryTextColor = Color(primaryColor), SecondaryTextColor = Color(secondaryColor) };
+        var candidate = originalSettings.Clone();
+        candidate.BackgroundTransparency = transparency.Value;
+        candidate.BackgroundColor = Color(backgroundColor);
+        candidate.PrimaryTextColor = Color(primaryColor);
+        candidate.SecondaryTextColor = Color(secondaryColor);
+        return candidate;
     }
 
     private void Preview()

@@ -15,6 +15,7 @@ namespace CornerTodo
             PrimaryTextColor = "#193C50";
             SecondaryTextColor = "#537486";
             TextScale = 1.0;
+            ShowPanelTitle = true;
         }
 
         // 0 means an opaque background; 100 means a fully transparent background.
@@ -24,6 +25,7 @@ namespace CornerTodo
         public string PrimaryTextColor { get; set; }
         public string SecondaryTextColor { get; set; }
         public double TextScale { get; set; }
+        public bool ShowPanelTitle { get; set; }
 
         public static AppearanceSettings CreateLight()
         {
@@ -52,7 +54,7 @@ namespace CornerTodo
             return new AppearanceSettings {
                 BackgroundTransparency = BackgroundTransparency, BackgroundColor = BackgroundColor,
                 PrimaryTextColor = PrimaryTextColor, SecondaryTextColor = SecondaryTextColor,
-                TextScale = TextScale
+                TextScale = TextScale, ShowPanelTitle = ShowPanelTitle
             };
         }
 
@@ -71,6 +73,7 @@ namespace CornerTodo
             if (!Double.IsNaN(value.TextScale) && !Double.IsInfinity(value.TextScale)
                 && value.TextScale >= MinTextScale && value.TextScale <= MaxTextScale)
                 result.TextScale = value.TextScale;
+            result.ShowPanelTitle = value.ShowPanelTitle;
             return result;
         }
 
@@ -83,7 +86,8 @@ namespace CornerTodo
                 && left.BackgroundColor == right.BackgroundColor
                 && left.PrimaryTextColor == right.PrimaryTextColor
                 && left.SecondaryTextColor == right.SecondaryTextColor
-                && Math.Abs(left.TextScale - right.TextScale) < 0.000000001;
+                && Math.Abs(left.TextScale - right.TextScale) < 0.000000001
+                && left.ShowPanelTitle == right.ShowPanelTitle;
         }
 
         private static string ColorOrDefault(string value, string fallback)

@@ -277,11 +277,15 @@ internal static class PreviewChecks
     private static void ValidateAppearance(TodoWindow owner)
     {
         int previews = 0;
-        var editor = new AppearanceWindow(AppearanceSettings.CreateLight(), _ => previews++, _ => false);
+        var original = AppearanceSettings.CreateLight();
+        original.TextScale = 1.25;
+        original.ShowPanelTitle = false;
+        var editor = new AppearanceWindow(original, _ => previews++, _ => false);
         try
         {
             var slider = Descendants(editor).OfType<Slider>().Single(); slider.Value = 100;
             var candidate = editor.BuildCandidate();
+            Assert(candidate.TextScale == 1.25 && !candidate.ShowPanelTitle, "Editing colors lost Windows panel preferences.");
             Assert(candidate.BackgroundTransparency == 100 && previews > 0, "Appearance editing did not preview a valid transparency change.");
             var fields = Descendants(editor).OfType<TextBox>().ToArray();
             Assert(fields.Length == 3, "Appearance editor is missing its three color fields.");

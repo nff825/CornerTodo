@@ -55,6 +55,7 @@ internal static class StoreTests
             Run("Opaque and fully transparent background endpoints survive restart", AppearanceTransparencyEndpoints);
             Run("Cloning and normalization isolate live appearance from draft edits", AppearanceCloneIsolation);
             Run("Optional text scale defaults independently and accepts supported saved values", TextScaleReadCompatibility);
+            Run("Panel title is visible by default, tolerates invalid input and round-trips independently", PanelTitlePersistence);
             Run("Text scale saves with existing data version and repairs invalid fields independently", TextScalePersistence);
             Run("Legacy importance defaults false and migrates to the current schema only on save", ImportanceCompatibility);
             Run("Quadrant thresholds and independent importance persist and repair optional fields", QuadrantPersistence);
@@ -860,6 +861,30 @@ internal static class StoreTests
             Assert(store.LoadWarning == null && saved.SequenceEqual(File.ReadAllBytes(store.DataFilePath)) &&
                 Directory.GetFiles(Path.GetDirectoryName(store.DataFilePath), "*.corrupt-*").Length == 0,
                 "An optional text scale damaged, recovered or rewrote valid tasks.");
+        }
+    }
+
+    private static void PanelTitlePersistence()
+    {
+        TodoStore store = Store("panel-title");
+        Directory.CreateDirectory(Path.GetDirectoryName(store.DataFilePath));
+        foreach (string field in new[] { "", ",\"ShowPanelTitle\":null", ",\"ShowPanelTitle\":\"false\"", ",\"ShowPanelTitle\":false" }) {
+            string json = AppearanceDocument("{\"Appearance\":{\"TextScale\":1.25" + field + "}}");
+            File.WriteAllText(store.DataFilePath, json, Encoding.UTF8);
+            TodoState state = store.Load();
+            AssertAppearanceTask(state);
+            Assert(state.Settings.Appearance.ShowPanelTitle == (field != ",\"ShowPanelTitle\":false") &&
+                state.Settings.Appearance.TextScale == 1.25 && store.LoadWarning == null, "Title parsing changed other data or recovered an intact file.");
+            Assert(File.ReadAllText(store.DataFilePath) == json, "Reading an old appearance updated its bytes.");
+        }
+        TodoState saved = store.Load();
+        foreach (bool visible in new[] { false, true }) {
+            saved.Settings.Appearance.ShowPanelTitle = visible;
+            store.Save(saved);
+            TodoState loaded = new TodoStore(Path.GetDirectoryName(store.DataFilePath)).Load();
+            AssertAppearanceTask(loaded);
+            Assert(loaded.Settings.Appearance.ShowPanelTitle == visible && loaded.Settings.Appearance.TextScale == 1.25,
+                "Display title changed after restarting.");
         }
     }
 

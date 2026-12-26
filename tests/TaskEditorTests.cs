@@ -46,7 +46,8 @@ internal static class TaskEditorTests
             Assert(host.Find<RadioButton>("优先级：中").IsChecked == true, "New task priority should be normal.");
             Assert(host.Find<TextBox>("备注，选填").Text.Length == 0, "New task notes should be empty.");
             Assert(FocusManager.GetFocusedElement(editor) == host.Find<TextBox>("待办事项"), "New task entry should focus its task text.");
-            Assert(host.All<RadioButton>().Select(button => Convert.ToString(button.Content)).SequenceEqual(new[] { "高", "中", "低" }),
+            Assert(host.All<RadioButton>().Where(button => AutomationProperties.GetName(button).StartsWith("优先级："))
+                .Select(button => Convert.ToString(button.Content)).SequenceEqual(new[] { "高", "中", "低" }),
                 "Priority options must be short Chinese labels without P codes.");
             Assert(host.Find<Button>("取消编辑待办").IsCancel, "Escape should remain available through the cancel button.");
             KeyBinding shortcut = editor.InputBindings.OfType<KeyBinding>().Single(binding => binding.Command == ApplicationCommands.Save);

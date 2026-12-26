@@ -41,6 +41,7 @@
     <Compile Include="src/Windows/StartupManager.cs" />
     <Compile Include="src/Tasks/TaskDraft.cs"><TestGroups>Session</TestGroups></Compile>
     <Compile Include="src/UI/TaskEditor.cs" />
+    <Compile Include="src/UI/RecurrenceDatesPicker.cs" />
     <Compile Include="src/UI/FileLinksEditor.cs" />
     <Compile Include="src/UI/FileLinkEntry.cs" />
     <Compile Include="src/UI/FileLinksWindow.cs" />
@@ -158,6 +159,7 @@
     <CornerTodoPublicFile Include="docs/releases/v1.11.0.md" />
     <CornerTodoPublicFile Include="docs/releases/v1.12.0.md" />
     <CornerTodoPublicFile Include="docs/releases/v1.13.0.md" />
+    <CornerTodoPublicFile Include="docs/releases/v1.14.0.md" />
     <CornerTodoPublicFile Include="docs/STARTUP.md" />
     <CornerTodoPublicFile Include="docs/images/normal.png" />
     <CornerTodoPublicFile Include="docs/images/urgent.png" />
@@ -189,6 +191,11 @@
     <CornerTodoPublicFile Include="docs/images/holiday-panel.png" />
     <CornerTodoPublicFile Include="docs/images/holiday-calendar.png" />
     <CornerTodoPublicFile Include="docs/images/record-export.png" />
+    <CornerTodoPublicFile Include="docs/images/recurrence-interval.png" />
+    <CornerTodoPublicFile Include="docs/images/recurrence-selected-dates.png" />
+    <CornerTodoPublicFile Include="docs/images/panel-title-visible.png" />
+    <CornerTodoPublicFile Include="docs/images/panel-title-hidden.png" />
+    <CornerTodoPublicFile Include="docs/images/editor-panel-title.png" />
     <!-- Keep linked task rules and Mac development UI in the same public source snapshot. -->
     <CornerTodoPublicFile Include="macOS/VERSION" />
     <CornerTodoPublicFile Include="macOS/README.md" />

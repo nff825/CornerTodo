@@ -19,6 +19,9 @@ internal static class RecurrenceTests
             Run("Ordinary tasks default to no repeat and retain their existing lifecycle", Ordinary);
             Run("Weekly masks select multiple weekdays including Sunday without drifting", Weekly);
             Run("Monthly 31 and last-day schedules handle short months and leap years", Monthly);
+            Run("Custom day intervals stay anchored across months, catch-up and restarts", DayIntervals);
+            Run("Selected dates deduplicate, preserve history and end after the last date", SpecificDates);
+            Run("Custom schedules deliver early reminders once across restart and edits", CustomReminders);
             Run("Large calendar ranges are counted arithmetically and extrema terminate", ExtremeRanges);
             Run("Future starts save only a rule and first launch generation is exact-once", FutureStart);
             Run("Each period is independent of previous completion and snapshot labels", IndependentPeriods);
@@ -40,7 +43,7 @@ internal static class RecurrenceTests
             Run("All recurrence mutations are save-before-commit and retry exactly once", FailedTransactions);
             Run("Rule and pattern snapshots isolate every mutable reference", SnapshotIsolation);
             Run("Version-three persistence survives restart and deleted-period history", Persistence);
-            Run("Legacy version-one and two reads migrate without touching bytes", LegacyVersions);
+            Run("Legacy versions one through six migrate without touching bytes", LegacyVersions);
             Run("Invalid rule metadata and duplicate periods are preserved and rejected", InvalidState);
             Run("Unknown future versions never fall back over the main data", FutureVersion);
             Run("Preview generation and recurrence edits never touch the writer", Preview);
@@ -153,6 +156,104 @@ internal static class RecurrenceTests
         Assert(RecurringTasks.NextOccurrence(r, new DateTime(2027, 4, 1)) == new DateTime(2027, 4, 30), "Last day used numeric day.");
         Assert(RecurringTasks.Label(o) == "每月最后一天", "Last day label wrong.");
     }
+    private static void DayIntervals()
+    {
+        clock = new DateTime(2028, 2, 27, 10, 0, 0);
+        var options = Options(RecurrenceFrequency.Daily);
+        options.StartDate = clock.Date; options.IntervalDays = 3;
+        var rule = Rule(options);
+        Assert(RecurringTasks.NextOccurrence(rule, new DateTime(2028, 2, 28)) == new DateTime(2028, 3, 1) &&
+            RecurringTasks.Count(rule, new DateTime(2028, 2, 28), new DateTime(2028, 3, 7)) == 3,
+            "Interval lost its original anchor at leap-month boundary.");
+        var store = new TodoStore(Path.Combine(root, "interval"));
+        var session = new TodoSession(store, store.Load(), false, delegate { return clock; });
+        TodoItem first = session.Add(Draft(options));
+        Assert(!first.HasDeadline && first.RepeatLabel == "每 3 天", "A custom interval needs no deadline.");
+        var restarted = new TodoSession(store, store.Load(), false, delegate { return clock; });
+        clock = new DateTime(2028, 3, 7, 10, 0, 0);
+        Assert(restarted.GetRecurrenceSummary().MissedCount == 2 && restarted.GetRecurrenceSummary().DueTodayCount == 1,
+            "Interval catch-up counted the intervening days.");
+        Assert(restarted.ResolveMissedRecurrences(true) == 3 && restarted.GenerateCurrentRecurrences() == 0 &&
+            restarted.Snapshot().Items.Last().OccurrenceDate == clock.Date, "Restart changed interval generation.");
+        options.IntervalDays = Int32.MaxValue;
+        Assert(!RecurringTasks.NextOccurrence(rule, options.StartDate.AddDays(1)).HasValue &&
+            RecurringTasks.Count(rule, options.StartDate, DateTime.MaxValue.Date) == 1, "Long interval overflow.");
+        foreach (int invalid in new[] { -1, 0 }) {
+            options.IntervalDays = invalid;
+            Throws<ArgumentException>(delegate { restarted.Add(Draft(options)); });
+        }
+    }
+
+    private static void SpecificDates()
+    {
+        clock = new DateTime(2027, 1, 1, 10, 0, 0);
+        DateTime first = clock.Date, second = first.AddDays(1), third = first.AddDays(6), last = new DateTime(2027, 2, 2);
+        var options = Options(RecurrenceFrequency.SelectedDates);
+        options.SelectedDates.AddRange(new[] { last, third, first, second, second });
+        var store = new TodoStore(Path.Combine(root, "dates"));
+        var session = new TodoSession(store, store.Load(), false, delegate { return clock; });
+        Assert(session.Add(Draft(options)).OccurrenceDate == first, "Earliest selected date was not used.");
+        options.SelectedDates.Clear(); session.Snapshot().RecurringRules[0].Recurrence.SelectedDates.Clear();
+        var restarted = new TodoSession(store, store.Load(), false, delegate { return clock; });
+        var rule = OnlyRule(restarted);
+        Assert(rule.Recurrence.StartDate == first && rule.Recurrence.SelectedDates.SequenceEqual(new[] { first, second, third, last }) &&
+            rule.Recurrence.SelectedDates[0].Kind == DateTimeKind.Unspecified, "Calendar selection changed on round-trip.");
+        clock = third.AddHours(10);
+        Assert(restarted.GetRecurrenceSummary().MissedCount == 1 && restarted.GetRecurrenceSummary().DueTodayCount == 1,
+            "Intervening days were marked missed.");
+        var skip = new TodoSession(new Writer(), restarted.Snapshot(), false, delegate { return clock; });
+        Assert(skip.ResolveMissedRecurrences(false) == 1 && skip.Snapshot().Items.All(item => item.OccurrenceDate != second), "Skip manufactured a missed period.");
+        Assert(restarted.ResolveMissedRecurrences(true) == 2 && restarted.GenerateCurrentRecurrences() == 0, "Catch-up did not consume exactly the selected dates.");
+        options.SelectedDates.AddRange(new[] { first, third, last.AddDays(1) });
+        restarted.EditRecurringRule(rule.Id, Draft(options));
+        clock = last.AddHours(10); Assert(restarted.GenerateCurrentRecurrences() == 0, "Removed future date still generated.");
+        clock = clock.AddDays(1); Assert(restarted.GenerateCurrentRecurrences() == 1, "Added future date did not generate.");
+        Assert(restarted.Snapshot().Items.Any(item => item.OccurrenceDate == second) &&
+            !RecurringTasks.NextOccurrence(OnlyRule(restarted), clock).HasValue, "Finished schedule lost history or kept repeating.");
+        clock = clock.AddYears(1);
+        Assert(restarted.GetRecurrenceSummary().TotalCount == 0 && restarted.ResolveMissedRecurrences(true) == 0 &&
+            restarted.GenerateCurrentRecurrences() == 0, "Exhausted dates generated phantom periods.");
+        options.SelectedDates.Clear();
+        Throws<ArgumentException>(delegate { restarted.Add(Draft(options)); });
+        options.SelectedDates.Add(first.AddHours(6));
+        Throws<ArgumentException>(delegate { restarted.Add(Draft(options)); });
+    }
+
+    private static void CustomReminders()
+    {
+        foreach (var frequency in new[] { RecurrenceFrequency.Daily, RecurrenceFrequency.SelectedDates }) {
+            clock = Epoch;
+            var store = new TodoStore(Path.Combine(root, "remind-" + frequency));
+            var session = new TodoSession(store, store.Load(), false, delegate { return clock; });
+            var options = Options(frequency);
+            DateTime first = Epoch.Date.AddDays(1);
+            options.StartDate = first;
+            if (frequency == RecurrenceFrequency.Daily) options.IntervalDays = 3;
+            else options.SelectedDates.AddRange(new[] { first, first.AddDays(3) });
+            var draft = Draft(options);
+            draft.HasDeadline = true; draft.HasTime = true; draft.DueDate = first.AddHours(11);
+            draft.ReminderEnabled = true; draft.ReminderMinutesBefore = 1440;
+            Assert(session.Add(draft) == null && session.ClaimDueReminders().Count == 0, "Future period announced early.");
+            clock = Epoch.AddHours(1);
+            Assert(session.ClaimDueReminders().Single().OccurrenceDate == first, "Early reminder missed its selected period.");
+            Assert(RecurringTasks.NextOccurrence(OnlyRule(session), clock) == first.AddDays(3),
+                "Next occurrence pointed at the already generated early reminder.");
+            session = new TodoSession(store, store.Load(), false, delegate { return clock; });
+            Assert(session.ClaimDueReminders().Count == 0 && session.Snapshot().Items.Count == 1, "Prepared reminder repeated on restart.");
+            clock = clock.AddMinutes(1);
+            session.EditRecurringRule(Id(session), draft);
+            Assert(OnlyRule(session).ReminderSetAt == Epoch, "Unchanged reminder schedule reset its reference time.");
+            if (frequency == RecurrenceFrequency.Daily) options.IntervalDays = 4;
+            else options.SelectedDates[1] = first.AddDays(4);
+            session.EditRecurringRule(Id(session), draft);
+            Assert(OnlyRule(session).ReminderSetAt == clock, "Changed future reminder schedule kept the old reference time.");
+            clock = first.AddHours(11);
+            Assert(session.GenerateCurrentRecurrences() == 0 && session.Snapshot().Items.Count == 1, "Prepared period duplicated on calendar date.");
+            clock = first.AddDays(3).AddHours(11);
+            Assert(session.ClaimDueReminders().Single().OccurrenceDate == first.AddDays(4), "Changed future reminder missed its new date.");
+        }
+    }
+
     private static void ExtremeRanges()
     {
         var o = Options(RecurrenceFrequency.Daily); o.StartDate = new DateTime(1, 1, 2); var r = Rule(o);
@@ -360,12 +461,20 @@ internal static class RecurrenceTests
     }
     private static void LegacyVersions()
     {
-        for (int version = 1; version <= 3; version++) {
+        for (int version = 1; version <= 6; version++) {
             var store = new TodoStore(Path.Combine(root, "legacy-" + version)); Directory.CreateDirectory(Path.GetDirectoryName(store.DataFilePath));
             string raw = "{\"Version\":" + version + ",\"Items\":[{\"Id\":\"legacy\",\"Text\":\"原有事项\",\"CreatedAt\":\"2026-10-20T00:00:00.0000000\",\"DueDate\":\"2026-11-10T00:00:00.0000000\"}]}";
             File.WriteAllText(store.DataFilePath, raw, new UTF8Encoding(false)); byte[] before = File.ReadAllBytes(store.DataFilePath);
             TodoState loaded = store.Load(); Assert(loaded.Version == TodoState.CurrentVersion && loaded.RecurringRules.Count == 0 && loaded.Items.Single().RecurringRuleId == null, "Legacy migration invented repeat.");
             Assert(before.SequenceEqual(File.ReadAllBytes(store.DataFilePath)) && !File.Exists(store.DataFilePath + ".bak"), "Legacy read wrote data.");
+            if (version >= 3) {
+                const string repeat = "{\"Id\":\"old-rule\",\"Text\":\"每日\",\"Recurrence\":{\"Frequency\":1,\"StartDate\":\"2026-10-20T00:00:00.0000000\"}}";
+                string legacyRule = raw.Substring(0, raw.Length - 1) + ",\"RecurringRules\":[" + repeat + "]}";
+                File.WriteAllText(store.DataFilePath, legacyRule, new UTF8Encoding(false));
+                RecurrenceOptions options = store.Load().RecurringRules.Single().Recurrence;
+                Assert(options.IntervalDays == 1 && options.SelectedDates.Count == 0 &&
+                    File.ReadAllText(store.DataFilePath) == legacyRule && store.LoadWarning == null, "Legacy daily rule was lost or rewritten on read.");
+            }
         }
     }
     private static void InvalidState()

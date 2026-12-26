@@ -197,7 +197,7 @@ internal static class FileLinkEditorTests
         for (int index = 0; index < 25; index++) small.FileLinks.Add(@"D:\很长的原始资料文件夹\" + new string('长', 70) + index + ".pdf");
         WithEditor(small, new FakeService(), delegate { return false; }, null, true, delegate(TaskEditor editor, Host host) {
             editor.Width = 320; editor.MaxHeight = 300; editor.Height = 300;
-            host.Find<CheckBox>("重复任务").IsChecked = true; host.Find<ComboBox>("重复方式").SelectedIndex = 1;
+            host.Find<CheckBox>("重复任务").IsChecked = true; host.Find<RadioButton>("重复方式：按周").IsChecked = true;
             host.Find<CheckBox>("提醒我").IsChecked = true; host.Layout();
             ScrollViewer body = host.Find<ScrollViewer>("待办编辑内容");
             Assert(body.ScrollableHeight > 0 && body.ViewportHeight > 0, "Many related files removed the small editor's usable scrolling body.");

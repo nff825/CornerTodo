@@ -219,7 +219,8 @@ internal static class OffscreenUiTests
         TaskEditor expanded = new TaskEditor(new TodoItem { Text = "整理研究记录", HasDeadline = false });
         try {
             Field<CheckBox>(expanded, "useRecurrence").IsChecked = true;
-            Field<ComboBox>(expanded, "recurrenceFrequency").SelectedIndex = 1;
+            Descendants(Field<StackPanel>(expanded, "recurrenceFields")).OfType<RadioButton>()
+                .Single(button => AutomationProperties.GetName(button) == "重复方式：按周").IsChecked = true;
             CheckBox[] days = Field<CheckBox[]>(expanded, "weekDays");
             for (int index = 0; index < days.Length; index++) days[index].IsChecked = index == 1 || index == 5;
             Field<DatePicker>(expanded, "recurrenceStart").SelectedDate = now.Date.AddDays(((int)DayOfWeek.Monday - (int)now.DayOfWeek + 7) % 7);

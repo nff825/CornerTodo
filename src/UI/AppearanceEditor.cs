@@ -33,6 +33,7 @@ namespace CornerTodo
         private readonly TextBlock transparencyValue;
         private readonly Slider textScale;
         private readonly TextBlock textScaleValue;
+        private readonly CheckBox showPanelTitle;
         private readonly TextBlock error;
         private AppearanceSettings current;
         private bool updating;
@@ -94,6 +95,14 @@ namespace CornerTodo
             AddPreset(presetGrid, 1, "dark", "清晰深色");
             AddPreset(presetGrid, 2, "original", "原版通透");
             body.Children.Add(presetGrid);
+
+            showPanelTitle = new CheckBox { Content = "显示「待办清单」标题", Foreground = Ink,
+                VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 16, 0, 0) };
+            AutomationProperties.SetName(showPanelTitle, "显示「待办清单」标题");
+            RoutedEventHandler titleChanged = delegate { if (!updating) ReadAndPreview(); };
+            showPanelTitle.Checked += titleChanged;
+            showPanelTitle.Unchecked += titleChanged;
+            body.Children.Add(showPanelTitle);
 
             Grid textSizeGrid = new Grid();
             textSizeGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -223,6 +232,7 @@ namespace CornerTodo
                 selected = AppearanceSettings.CreateOriginal();
             else throw new ArgumentException("Unknown appearance preset.", "preset");
             selected.TextScale = current.TextScale;
+            selected.ShowPanelTitle = current.ShowPanelTitle;
             ApplyAppearance(selected, true);
         }
 
@@ -343,6 +353,7 @@ namespace CornerTodo
             candidate = current.Clone();
             candidate.BackgroundTransparency = transparency.Value;
             candidate.TextScale = textScale.Value / 100.0;
+            candidate.ShowPanelTitle = showPanelTitle.IsChecked == true;
             string firstError = null;
             foreach (ColorControl control in colorControls)
             {
@@ -372,6 +383,7 @@ namespace CornerTodo
                 transparencyValue.Text = FormatTransparency(current.BackgroundTransparency);
                 textScale.Value = current.TextScale * 100;
                 textScaleValue.Text = FormatTransparency(current.TextScale * 100);
+                showPanelTitle.IsChecked = current.ShowPanelTitle;
                 foreach (ColorControl control in colorControls)
                 {
                     string color = GetColor(current, control.Role);
@@ -392,6 +404,7 @@ namespace CornerTodo
                 AppearanceSettings preset = pair.Key == "light" ? AppearanceSettings.CreateLight() :
                     pair.Key == "dark" ? AppearanceSettings.CreateDark() : AppearanceSettings.CreateOriginal();
                 preset.TextScale = current.TextScale;
+                preset.ShowPanelTitle = current.ShowPanelTitle;
                 bool selected = current.Matches(preset);
                 pair.Value.Button.BorderBrush = selected ? Accent : Outline;
                 pair.Value.Button.BorderThickness = new Thickness(selected ? 2 : 1);

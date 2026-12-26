@@ -10,17 +10,21 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using CornerTodo;
 
 internal static class RecurringUiTests
 {
     private static int checks;
-    internal static void Run()
+    internal static void Run(string outputDirectory)
     {
         checks = 0;
         EditorDefaultsAndDrafts();
         FrequencyChoicesAndInstanceScope();
+        CustomIntervalsAndSelectedDates(outputDirectory);
+        SwitchingRulesKeepsDeadlineOffsets();
+        EditedRulePreviewUsesFutureUnpreparedPeriods();
         RowActionsAndHistory();
         ManagementCommandsAndFailure();
         CatchUpChoices();
@@ -45,7 +49,7 @@ internal static class RecurringUiTests
                 host.Find<CheckBox>("设置截止日期").IsChecked = false;
                 enabled.IsChecked = true;
                 Assert(host.Find<StackPanel>("重复任务设置").Visibility == Visibility.Visible, "Checking repeat did not reveal configuration.");
-                ComboBox frequency = host.Find<ComboBox>("重复方式"); frequency.SelectedIndex = 1;
+                RadioButton frequency = host.Find<RadioButton>("重复方式：按周"); frequency.IsChecked = true;
                 foreach (CheckBox day in host.All<CheckBox>().Where(box => AutomationProperties.GetName(box).StartsWith("重复星期"))) day.IsChecked = false;
                 host.Find<DatePicker>("重复开始日期").SelectedDate = new DateTime(2026, 11, 2);
                 Click(host.Find<Button>("保存待办"));
@@ -63,7 +67,7 @@ internal static class RecurringUiTests
                 Click(host.Find<Button>("保存待办"));
                 Assert(captured != null && captured.Recurrence == null, "A disabled repeat option leaked its hidden configuration into the draft.");
                 enabled.IsChecked = true;
-                Assert(frequency.SelectedIndex == 1 && host.Find<CheckBox>("重复星期五").IsChecked == true, "Toggling repeat discarded unsaved configuration.");
+                Assert(frequency.IsChecked == true && host.Find<CheckBox>("重复星期五").IsChecked == true, "Toggling repeat discarded unsaved configuration.");
             }
         }
         finally { editor.Close(); }
@@ -78,7 +82,7 @@ internal static class RecurringUiTests
                 host.Find<TextBox>("待办事项").Text = "周期草稿";
                 host.Find<CheckBox>("设置截止日期").IsChecked = false;
                 host.Find<CheckBox>("重复任务").IsChecked = true;
-                host.Find<ComboBox>("重复方式").SelectedIndex = index;
+                host.Find<RadioButton>("重复方式：" + (index == 0 ? "按天" : "按月")).IsChecked = true;
                 host.Find<ComboBox>("每月生成日期").SelectedIndex = 31;
                 Click(host.Find<Button>("保存待办"));
                 Assert(draft != null && draft.Recurrence.Frequency == (RecurrenceFrequency)(index + 1), "Mode selection was not saved.");
@@ -101,7 +105,7 @@ internal static class RecurringUiTests
         var templateEditor = new TaskEditor(new TodoItem { Text = "后续规则", HasDeadline = false }, false,
             delegate(TaskDraft value) { return false; }, options, true);
         try { using (var host = new Host(templateEditor)) {
-            Assert(host.Find<CheckBox>("重复任务").IsChecked == true && host.Find<ComboBox>("重复方式").SelectedIndex == 1, "Rule edit did not restore its existing settings.");
+            Assert(host.Find<CheckBox>("重复任务").IsChecked == true && host.Find<RadioButton>("重复方式：按周").IsChecked == true, "Rule edit did not restore its existing settings.");
             host.Find<CheckBox>("重复任务").IsChecked = false; Click(host.Find<Button>("保存待办"));
             Assert(templateEditor.Result == null && options.WeekDays == 34, "Cancelled stop must retain the source rule.");
         } } finally { templateEditor.Close(); }
@@ -115,6 +119,131 @@ internal static class RecurringUiTests
         state.Items.Add(new TodoItem { Id = "occurrence", Text = "整理研究记录", HasDeadline = false, CreatedAt = new DateTime(2026, 11, 2),
             RecurringRuleId = "rule-one", OccurrenceDate = new DateTime(2026, 11, 2), RepeatLabel = "每日" });
         return state;
+    }
+
+    private static void CustomIntervalsAndSelectedDates(string outputDirectory)
+    {
+        TaskDraft captured = null;
+        DateTime start = new DateTime(DateTime.Today.Year + 1, 1, 1);
+        var editor = new TaskEditor(null, false, delegate(TaskDraft value) { captured = value; return false; });
+        try { using (var host = new Host(editor)) {
+            host.Find<TextBox>("待办事项").Text = "设备巡检"; editor.Width = 500; editor.MaxHeight = 775;
+            host.Find<CheckBox>("设置截止日期").IsChecked = false;
+            host.Find<CheckBox>("重复任务").IsChecked = true;
+            host.Find<DatePicker>("重复开始日期").SelectedDate = start;
+            var interval = host.Find<TextBox>("重复间隔天数");
+            var preview = host.Find<TextBlock>("接下来三次预览");
+            Assert(interval.Text == "1", "New daily rules must repeat every day by default.");
+            Click(host.Find<Button>("减少重复间隔")); Assert(interval.Text == "1", "Stepper allowed zero.");
+            interval.Text = "2"; Click(host.Find<Button>("增加重复间隔"));
+            Assert(interval.Text == "3" && preview.Text.Contains("1月1日") && preview.Text.Contains("1月4日") && preview.Text.Contains("1月7日"),
+                "Interval preview does not show the first three scheduled dates.");
+            host.Layout(); host.WritePng(outputDirectory, "recurrence-interval.png");
+            Click(host.Find<Button>("保存待办")); Assert(captured != null && captured.Recurrence.IntervalDays == 3, "Typed/stepped interval did not reach the draft.");
+            foreach (string invalid in new[] { "", "0", "-3", "1.5", "2147483648" }) {
+                captured = null; interval.Text = invalid; Click(host.Find<Button>("保存待办"));
+                Assert(captured == null && preview.Text.Contains("正整数"), "Invalid daily interval was accepted: " + invalid);
+            }
+            host.Find<RadioButton>("重复方式：指定日期").IsChecked = true;
+            Click(host.Find<Button>("保存待办"));
+            Assert(captured == null && host.Find<TextBlock>("待办编辑错误提示").Text.Contains("至少选择一个重复日期"), "An empty finite rule was accepted.");
+            Func<DateTime, CheckBox> cell = day => host.Find<CheckBox>("选择日期 " + day.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            cell(start.AddDays(6)).IsChecked = true; cell(start).IsChecked = true; cell(start.AddDays(1)).IsChecked = true;
+            cell(start.AddDays(2)).IsChecked = true; cell(start.AddDays(2)).IsChecked = false;
+            Click(host.Find<Button>("指定日期下个月"));
+            DateTime feb = start.AddMonths(1).AddDays(1);
+            cell(feb).IsChecked = true;
+            host.Layout();
+            Assert(host.Find<TextBlock>("已选日期数量").Text == "已选 4 天", "Cross-month toggle or total is incorrect.");
+            // A rejected save leaves an error; capture a clean editor reopened from the saved values below.
+            Click(host.Find<Button>("保存待办"));
+            Assert(captured != null && captured.Recurrence.SelectedDates.SequenceEqual(new[] { start, start.AddDays(1), start.AddDays(6), feb }) &&
+                captured.Recurrence.StartDate == start && captured.Recurrence.IntervalDays == 1, "Selected dates must save chronologically with their own anchor and without stale interval text.");
+            var snapshot = new TaskEditor(new TodoItem { Text = captured.Text, HasDeadline = false }, false, delegate { return false; }, captured.Recurrence, true);
+            try { snapshot.Width = 500; snapshot.MaxHeight = snapshot.Height = 810;
+                using (var view = new Host(snapshot)) {
+                    Click(view.Find<Button>("指定日期下个月")); view.Layout();
+                    view.WritePng(outputDirectory, "recurrence-selected-dates.png");
+                }
+            } finally { snapshot.Close(); }
+            Click(host.Find<Button>("移除日期 " + feb.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)));
+            Assert(cell(feb).IsChecked == false && host.Find<TextBlock>("已选日期数量").Text == "已选 3 天", "Removing a chip left a stale selection in the visible month.");
+            var toggle = host.Find<CheckBox>("重复任务"); toggle.IsChecked = false; toggle.IsChecked = true;
+            Click(host.Find<Button>("指定日期上个月"));
+            Assert(cell(start).IsChecked == true && cell(start.AddDays(6)).IsChecked == true, "Month navigation or collapsing the recurrence editor discarded a selection.");
+            host.Find<CheckBox>("设置截止日期").IsChecked = true;
+            host.Find<DatePicker>("截止日期").SelectedDate = start.AddDays(2);
+            cell(start).IsChecked = false;
+            Assert(host.Find<DatePicker>("截止日期").SelectedDate == start.AddDays(3), "Changing the first selected date lost the per-occurrence deadline offset.");
+            host.Find<RadioButton>("重复方式：按天").IsChecked = true; interval.Text = "3"; Click(host.Find<Button>("保存待办"));
+            Assert(captured.Recurrence.Frequency == RecurrenceFrequency.Daily && captured.Recurrence.SelectedDates.Count == 0,
+                "Leaving selected-date mode leaked inactive dates into the draft.");
+            host.Find<DatePicker>("重复开始日期").SelectedDate = DateTime.MaxValue.Date;
+            Assert(preview.Text.Contains("12月31日") && !preview.Text.Contains("›"), "Preview overflowed representable dates.");
+        } } finally { editor.Close(); }
+    }
+
+    private static void SwitchingRulesKeepsDeadlineOffsets()
+    {
+        TaskDraft captured = null;
+        var editor = new TaskEditor(null, false, delegate(TaskDraft draft) { captured = draft; return false; });
+        DateTime jan = new DateTime(DateTime.Today.Year + 1, 1, 1), feb = jan.AddMonths(1).AddDays(1);
+        try { using (var host = new Host(editor)) {
+            host.Find<TextBox>("待办事项").Text = "检查截止间隔";
+            var repeat = host.Find<CheckBox>("重复任务"); repeat.IsChecked = true;
+            var due = host.Find<DatePicker>("截止日期");
+            // A default start still anchors an explicitly edited deadline.
+            DateTime today = DateTime.Today;
+            due.SelectedDate = today.AddDays(2);
+            host.Find<RadioButton>("重复方式：指定日期").IsChecked = true;
+            DateTime choice = new DateTime(today.Year, today.Month, 1);
+            choice = choice == today ? choice.AddDays(1) : choice;
+            var defaultCell = host.Find<CheckBox>("选择日期 " + choice.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            defaultCell.IsChecked = true;
+            Assert(due.SelectedDate == choice.AddDays(2), "Keeping the default daily start lost a manually entered deadline offset.");
+            defaultCell.IsChecked = false;
+            host.Find<RadioButton>("重复方式：按天").IsChecked = true;
+            Assert(due.SelectedDate == today.AddDays(2), "An unchanged default start failed to restore the ordinary offset.");
+            host.Find<DatePicker>("重复开始日期").SelectedDate = jan; due.SelectedDate = jan.AddDays(2);
+            var finite = host.Find<RadioButton>("重复方式：指定日期"); finite.IsChecked = true;
+            for (DateTime navigation = new DateTime(today.Year, today.Month, 1); navigation < jan; navigation = navigation.AddMonths(1))
+                Click(host.Find<Button>("指定日期下个月"));
+            Click(host.Find<Button>("指定日期下个月"));
+            var febCell = host.Find<CheckBox>("选择日期 " + feb.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            febCell.IsChecked = true;
+            Assert(due.SelectedDate == feb.AddDays(2), "Switching to selected dates lost the +2 day offset.");
+            host.Find<RadioButton>("重复方式：按天").IsChecked = true;
+            Assert(due.SelectedDate == jan.AddDays(2), "Switching back silently extended the daily deadline.");
+            finite.IsChecked = true;
+            repeat.IsChecked = false; Click(host.Find<Button>("保存待办"));
+            Assert(captured.Recurrence == null && captured.DueDate == jan.AddDays(2), "A finite-rule date adjustment leaked into an ordinary task.");
+            repeat.IsChecked = true; Assert(due.SelectedDate == feb.AddDays(2), "Reopening a draft lost its finite deadline.");
+            febCell.IsChecked = false;
+            Click(host.Find<Button>("指定日期上个月"));
+            var janCell = host.Find<CheckBox>("选择日期 " + jan.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            janCell.IsChecked = true;
+            Assert(due.SelectedDate == jan.AddDays(2), "An empty then reselected schedule reset its +2 day offset.");
+            due.SelectedDate = jan.AddDays(4);
+            janCell.IsChecked = false; Click(host.Find<Button>("指定日期下个月"));
+            host.Find<CheckBox>("选择日期 " + feb.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).IsChecked = true;
+            Assert(due.SelectedDate == feb.AddDays(4), "A manually edited offset was overwritten by the old automatic offset.");
+            repeat.IsChecked = false; Click(host.Find<Button>("保存待办"));
+            Assert(captured.DueDate == jan.AddDays(4), "Leaving recurrence discarded the last directly entered deadline.");
+        } } finally { editor.Close(); }
+    }
+
+    private static void EditedRulePreviewUsesFutureUnpreparedPeriods()
+    {
+        DateTime today = DateTime.Today;
+        var rule = new RecurringTaskRule { Recurrence = new RecurrenceOptions { StartDate = today, Frequency = RecurrenceFrequency.Daily },
+            PreparedOccurrences = new List<DateTime> { today.AddDays(1) } };
+        var editor = new TaskEditor(new TodoItem { Text = "已有提前生成的期次", HasDeadline = false }, false, delegate { return false; },
+            rule.Recurrence, true, 24, null, rule);
+        try { using (var host = new Host(editor)) {
+            string text = host.Find<TextBlock>("接下来三次预览").Text;
+            for (int i = 2; i <= 4; i++) Assert(text.Contains(today.AddDays(i).ToString("M月d日", CultureInfo.InvariantCulture)),
+                "Editing preview included today's committed period or a prepared occurrence.");
+        } } finally { editor.Close(); }
     }
 
     private static void RowActionsAndHistory()
@@ -263,10 +392,10 @@ internal static class RecurringUiTests
                 if (screenHeight == 500) editor.Width = 320;
                 MainWindow.LimitChildHeightAtPosition(editor, area);
                 using (var host = new Host(editor)) {
-                    foreach (bool repeating in new[] { false, true }) foreach (int frequency in new[] { 0, 1, 2 })
+                    foreach (bool repeating in new[] { false, true }) foreach (int frequency in new[] { 0, 1, 2, 3 })
                     foreach (bool deadline in new[] { false, true }) foreach (bool notes in new[] { false, true }) {
                         host.Find<CheckBox>("重复任务").IsChecked = repeating;
-                        host.Find<ComboBox>("重复方式").SelectedIndex = frequency;
+                        host.Find<RadioButton>("重复方式：" + new[] { "按天", "按周", "按月", "指定日期" }[frequency]).IsChecked = true;
                         host.Find<CheckBox>("设置截止日期").IsChecked = deadline;
                         host.Find<Expander>("展开或收起备注").IsExpanded = notes; host.Layout();
                         Assert(editor.Top + editor.Height <= area.Bottom - 11, "Expanding editor settings placed the window below its work area.");
@@ -329,6 +458,16 @@ internal static class RecurringUiTests
         {
             T result = All<T>().SingleOrDefault(value => AutomationProperties.GetName(value) == name);
             Assert(result != null, "Missing recurrence control: " + name); return result;
+        }
+        internal void WritePng(string outputDirectory, string name)
+        {
+            if (String.IsNullOrEmpty(outputDirectory)) return;
+            Directory.CreateDirectory(outputDirectory);
+            var image = new RenderTargetBitmap((int)Math.Ceiling(canvas.ActualWidth * 1.5), (int)Math.Ceiling(canvas.ActualHeight * 1.5),
+                144, 144, PixelFormats.Pbgra32);
+            image.Render(canvas);
+            var png = new PngBitmapEncoder(); png.Frames.Add(BitmapFrame.Create(image));
+            using (var stream = File.Create(Path.Combine(outputDirectory, name))) png.Save(stream);
         }
         public void Dispose() { canvas.Children.Clear(); window.Content = content; }
     }
