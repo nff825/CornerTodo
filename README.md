@@ -2,7 +2,15 @@
 
 放在 Windows 桌面右上角的本地待办工具。用一句话记录要做的事，按需选择截止日期，完成后勾选归档。可定制颜色与透明度，默认在桌面显示，也可自行开启悬浮置顶，在其他办公窗口上方查看待办。
 
-当前 Windows 源码版本为 **v1.15.0**。另有独立的 Mac 实验性内测版，可下载文件以本仓库的 **Releases** 页面为准。
+当前 Windows 源码版本为 **v1.16.0**。另有独立的 Mac 实验性内测版，可下载文件以本仓库的 **Releases** 页面为准。
+
+## v1.16.0 自启动位置与旧数据导入
+
+- 打开「⋯」里的开机自启菜单，可以核对登录时启动的程序和当前打开的程序。若仍指向另一份程序，你可以自行切换。
+- 将新版解压在新目录后，可查看已有清单的位置、条数和最后修改时间，再决定是否导入。也可手动选择旧数据文件夹。
+- 导入会先备份，再将旧目录的事项和设置复制到当前目录。例如用 14 条旧待办替换当前 1 条，导入后显示 14 条，原有的 1 条保存在独立备份中。[本版发布说明](docs/releases/v1.16.0.md)
+
+[<img src="docs/images/import-previous-data.png" width="560" alt="旧数据导入窗口列出旧目录的 14 条待办、当前目录的 1 条待办，以及导入后的备份说明">](docs/images/import-previous-data.png)
 
 ## v1.15.0 拖入关联与顶部信息设置
 
@@ -147,9 +155,9 @@ Mac 包由 Windows 交叉构建，原生启动、菜单栏、Spaces、全屏、�
 
 ## 下载与运行
 
-Windows 便携包名为 `CornerTodo-v1.15.0-windows-portable.zip`，可下载版本以仓库的 **Releases** 为准。完整解压到可写目录，再双击 `CornerTodo.exe`。程序不需要安装。再次启动同一份程序会展开已有面板并移回右上角；退出请使用面板「⋯」菜单中的「退出待办」。
+Windows 便携包名为 `CornerTodo-v1.16.0-windows-portable.zip`，可下载版本以仓库的 **Releases** 为准。完整解压到可写目录，再双击 `CornerTodo.exe`。程序不需要安装。再次启动同一份程序会展开已有面板并移回右上角；退出请使用面板「⋯」菜单中的「退出待办」。
 
-`CornerTodo-v1.15.0-source.zip` 是源码包，含 Windows 工程与 Mac 开发分支，供阅读和构建。GitHub 自动生成的 `Source code` 压缩包也是源码快照。直接使用 Windows 程序请选择名称含 `windows-portable` 的压缩包。
+`CornerTodo-v1.16.0-source.zip` 是源码包，含 Windows 工程与 Mac 开发分支，供阅读和构建。GitHub 自动生成的 `Source code` 压缩包也是源码快照。直接使用 Windows 程序请选择名称含 `windows-portable` 的压缩包。
 
 系统目标为 **Windows 10 / 11，.NET Framework 4.7.2 或更新版本**。应用使用 C# / WPF 与 Windows 自带的框架库，没有第三方运行时依赖。桌面层显示会受到 Explorer、其他桌面工具、多显示器和缩放配置的影响，尚未保证所有环境组合的兼容性；无法连接桌面层时会提示并以普通窗口显示。
 
@@ -230,12 +238,12 @@ v1.9.0 新增截止日历。从 Windows 面板「⋯ → 截止日历…」打�
 
 ## 开机自启（登录后）
 
-默认关闭。首次运行和升级不会自动开启；需要时，在面板「⋯」菜单点击「开机自启（登录后）」。开启后，当前 Windows 用户下次登录时会启动 CornerTodo；关闭时仅删除本工具管理的快捷方式。
+默认关闭。打开「⋯ → 开机自启」，选择「开启当前程序自启」。开启后，当前 Windows 用户下次登录时会启动所登记的程序。从同一菜单可以关闭自启。
 
-- 登记使用当前用户启动文件夹中的 `CornerTodo-LoginStartup.lnk`，不在 `Data\todos.json` 保存跨机器的启用开关。菜单勾选表示受管快捷方式已登记。
+- 登记使用当前用户启动文件夹中的 `CornerTodo-LoginStartup.lnk`。菜单显示它指向的程序及当前程序，可核对版本和路径。
 - Windows 若在系统设置或任务管理器中禁用了该启动项，菜单仍可能显示已登记；需要你在 Windows 中重新启用。程序不会偷偷重建快捷方式来绕过禁用。
 - 从菜单退出只结束本次运行，保留登录自启动登记。自动重复启动会静默退出，不展开或重置已经运行的面板。
-- 原目录升级并保留程序路径时，已开启的登记继续保留。移动目录后，请手动打开新位置的程序，再点击「更新自启位置为当前程序」；程序不会自动替换旧目标。
+- 原目录升级并保留程序路径时，已开启的登记继续生效。移动目录后，手动打开新版，在自启菜单中核对位置，再选择改用当前程序。
 - 删除软件前，请先从菜单关闭登录自启动，避免留下失效的快捷方式。
 
 更多说明和手动检查步骤见 [登录自启动说明](docs/STARTUP.md)。
@@ -309,7 +317,11 @@ v1.9.0 新增截止日历。从 Windows 面板「⋯ → 截止日历…」打�
 
 ## 本地数据与备份
 
-默认数据位于 **`CornerTodo.exe` 同级的 `Data\todos.json`**，备份保存在同一数据目录。每份便携程序使用自己的 `Data`；换到新目录运行不会自动读取旧目录里的事项。日常修改自动保存，移动或升级前请保留并备份整个 `Data` 文件夹。
+默认数据位于 **`CornerTodo.exe` 同级的 `Data\todos.json`**。每份便携程序默认使用自己的 `Data`。换到新目录时可确认后导入旧待办，也可从菜单手动选择旧数据文件夹。两个位置各有记录时，请先核对条数和修改时间。导入使用旧目录的整份清单和设置；导入前的清单保存在独立备份中。日常的 `todos.json.bak` 仍会随保存滚动更新。
+
+**导入与恢复**。请先从旧程序菜单退出，再打开「⋯ → 导入旧数据…」。可选择旧版的 `Data` 或含 `todos.json` 的自定义目录。每次导入的备份都保存在当前数据目录的 `ImportBackups` 下。要恢复某次导入前的记录，使用同一入口，选择那次备份中的 `BeforeImport` 文件夹即可。
+
+首次提示从已登记的自启位置和本账号记住的位置查找本地数据。若旧版从未登记自启，也从未被新版记住，可手动选择旧目录。用于记住位置和是否提示的文件位于 `%LOCALAPPDATA%\CornerTodo\DataLocations`；待办内容仍由便携目录保存。
 
 长期使用建议固定一个运行目录。本地开发工作区以 `dist\CornerTodo.exe` 作为日常入口，使用 `dist\Data`；升级时先退出旧版、备份数据，再更新程序文件并保留原 `Data`。开发构建和测试使用 `output` 下的独立目录，发布包不包含个人待办数据。
 
@@ -317,7 +329,7 @@ v1.9.0 新增截止日历。从 Windows 面板「⋯ → 截止日历…」打�
 
 v1.4.0 及更早的旧事项、截止日期与已有设置继续读取。旧数据缺少贴边字段时默认关闭；缺少备注、优先级或排序字段时采用空备注、中优先级和截止时间优先。升级前先退出旧程序并单独备份整个 `Data`，再替换程序文件、保留原数据。
 
-v1.14.0 和 v1.15.0 使用 **Version 7** 数据格式，保存按天间隔、指定日期和标题显示偏好。旧 Version 1～6 正常载入时先在内存迁移，首次成功保存后写入新版格式。旧每日规则保持每天一次，旧面板默认显示标题。原有日期、提醒、文件关联、重复规则及显示偏好继续保留。
+v1.14.0 至 v1.16.0 使用 **Version 7** 数据格式，保存按天间隔、指定日期和标题显示偏好。旧 Version 1～6 正常载入时先在内存迁移，首次成功保存后写入新版格式。旧每日规则保持每天一次，旧面板默认显示标题。原有日期、提醒、文件关联、重复规则及显示偏好继续保留。
 
 **Windows v1.13.0 及更早版本和已分发的 Mac 内测程序均无法读取 Version 7。升级前请另存整个 `Data`，回退时先恢复升级前的完整备份，再运行旧程序。** `todos.json.bak` 会随保存滚动更新。关联的原文件需要另外保管，`Data` 只保存文件路径。
 
@@ -337,7 +349,7 @@ v1.14.0 和 v1.15.0 使用 **Version 7** 数据格式，保存按天间隔、指
 | `archive/packages` | 历次打包结果和回退存档 |
 | `output` 下其他目录 | 测试记录、界面渲染和验证产物 |
 
-`release/v1.15.0` 是本版的打包输出目录，内部文件保留 `CornerTodo-v1.15.0-…` 完整名称。重复打包时，上一批文件会存入 `archive/packages/v版本号/previous-bundles-*`。待办数据备份仍在对应的 `Data` 内。`dist`、`release`、`archive` 和开发输出均留在本机。
+`release/v1.16.0` 是本版的打包输出目录，内部文件保留 `CornerTodo-v1.16.0-…` 完整名称。重复打包时，上一批文件会存入 `archive/packages/v版本号/previous-bundles-*`。待办数据备份仍在对应的 `Data` 内。`dist`、`release`、`archive` 和开发输出均留在本机。
 
 ## 从源码构建
 
@@ -374,6 +386,7 @@ powershell -NoProfile -File .\Build.ps1 -Test -OutputDirectory output\dev
 | WPF 离屏界面 | `powershell -NoProfile -File .\tests\Run-OffscreenUiTests.ps1` | 示例界面布局与渲染，结果写入 `tests\visual-qa` |
 | 外观设置界面 | `powershell -NoProfile -File .\tests\Run-AppearanceUiTests.ps1` | 背景透明度、文字大小、主题预览／保存／回滚、编辑器交互，结果写入 `tests\appearance-qa` |
 | 登录自启动 | `powershell -NoProfile -File .\tests\Run-StartupTests.ps1` | 登录参数、受管快捷方式登记／关闭／更新及菜单行为，使用隔离测试环境 |
+| 旧数据导入 | `powershell -NoProfile -File .\tests\Run-DataMigrationTests.ps1` | 只读预览、独立备份、恢复、存档兼容与并发保护 |
 | 单实例通信（Instance） | `powershell -NoProfile -File .\tests\Run-InstanceTests.ps1` | 独立命名空间内的实例身份、手动唤醒、自动重复静默及释放，不启动正式应用 |
 | 桌面挂载调度（Desktop） | `powershell -NoProfile -File .\tests\Run-DesktopTests.ps1` | 假桌面适配器下的首次挂载、重试、句柄丢失及关闭后的回调清理 |
 | 应用生命周期（Lifecycle） | `powershell -NoProfile -File .\tests\Run-LifecycleTests.ps1` | 假窗口与手动调度下的关闭、恢复、模态保护、最新快照及过期回调 |
@@ -399,16 +412,16 @@ powershell -NoProfile -File .\Build.ps1 -Test -OutputDirectory output\dev
 维护者可运行下面的命令。脚本会从公开源码清单建立干净副本，在副本中构建并运行现有测试，再将新程序打包；不会从日常 `dist` 目录复制个人数据。
 
 ```powershell
-powershell -NoProfile -File .\Package.ps1 -Version 1.15.0
+powershell -NoProfile -File .\Package.ps1 -Version 1.16.0
 ```
 
-默认按 `VERSION` 输出到对应的 `release\v版本号`，本版输出目录为 `release\v1.15.0`。可使用 `-OutputDirectory` 指定其他项目内目录。产物包括：
+默认按 `VERSION` 输出到对应的 `release\v版本号`，本版输出目录为 `release\v1.16.0`。可使用 `-OutputDirectory` 指定其他项目内目录。产物包括：
 
-- `CornerTodo-v1.15.0-source.zip`
-- `CornerTodo-v1.15.0-windows-portable.zip`
+- `CornerTodo-v1.16.0-source.zip`
+- `CornerTodo-v1.16.0-windows-portable.zip`
 - `SHA256SUMS.txt`
 
-`release\v1.15.0\CornerTodo-v1.15.0-source` 是包含 `src`、工程与构建入口的干净源码展开目录，可将其中的内容上传到 GitHub。从 v1.14.0 仓库更新时沿用现有目录结构。确认源码更新完整后，再创建 v1.15.0 标签，并保留 v1.14.0 及更早的 Release 和标签。发布前运行全部测试，并核对本次 `PACKAGE-REPORT.txt` 与文件摘要。完整的网页操作步骤见 [发布说明](docs/PUBLISHING.md)。
+`release\v1.16.0\CornerTodo-v1.16.0-source` 是包含 `src`、工程与构建入口的干净源码展开目录，可将其中的内容上传到 GitHub。从 v1.15.0 仓库更新时沿用现有目录结构。确认源码更新完整后，再创建 v1.16.0 标签，并保留 v1.15.0 及更早的 Release 和标签。发布前运行全部测试，并核对本次 `PACKAGE-REPORT.txt` 与文件摘要。完整的网页操作步骤见 [发布说明](docs/PUBLISHING.md)。
 
 ## 许可证
 

@@ -39,6 +39,11 @@
     <Compile Include="src/App/Program.cs" />
     <Compile Include="src/App/SingleInstanceSession.cs" />
     <Compile Include="src/Windows/StartupManager.cs" />
+    <Compile Include="src/UI/StartupMenu.cs" />
+    <Compile Include="src/Windows/DataMigrationService.cs" />
+    <Compile Include="src/Windows/DataLocationHistory.cs" />
+    <Compile Include="src/UI/DataImportWindow.cs" />
+    <Compile Include="src/UI/MainWindow.DataImport.cs" />
     <Compile Include="src/Tasks/TaskDraft.cs"><TestGroups>Session</TestGroups></Compile>
     <Compile Include="src/UI/TaskEditor.cs" />
     <Compile Include="src/UI/RecurrenceDatesPicker.cs" />
@@ -86,6 +91,7 @@
     <CornerTodoTestSuite Include="OffscreenUi"><SourceGroup>All</SourceGroup><EntryPoint>OffscreenUiTests</EntryPoint><Runner>tests/Run-OffscreenUiTests.ps1</Runner><OutputArgument>tests/visual-qa</OutputArgument></CornerTodoTestSuite>
     <CornerTodoTestSuite Include="AppearanceUi"><SourceGroup>All</SourceGroup><EntryPoint>AppearanceUiTests</EntryPoint><Runner>tests/Run-AppearanceUiTests.ps1</Runner><OutputArgument>tests/appearance-qa</OutputArgument></CornerTodoTestSuite>
     <CornerTodoTestSuite Include="Startup"><SourceGroup>All</SourceGroup><EntryPoint>StartupTests</EntryPoint><Runner>tests/Run-StartupTests.ps1</Runner></CornerTodoTestSuite>
+    <CornerTodoTestSuite Include="DataMigration"><SourceGroup>All</SourceGroup><EntryPoint>DataMigrationTests</EntryPoint><Runner>tests/Run-DataMigrationTests.ps1</Runner></CornerTodoTestSuite>
     <CornerTodoTestSuite Include="Instance"><SourceGroup>All</SourceGroup><EntryPoint>SingleInstanceTests</EntryPoint><Runner>tests/Run-InstanceTests.ps1</Runner></CornerTodoTestSuite>
     <CornerTodoTestSuite Include="Desktop"><SourceGroup>All</SourceGroup><EntryPoint>DesktopAttachmentTests</EntryPoint><Runner>tests/Run-DesktopTests.ps1</Runner></CornerTodoTestSuite>
     <CornerTodoTestSuite Include="Lifecycle"><SourceGroup>All</SourceGroup><EntryPoint>LifecycleTests</EntryPoint><Runner>tests/Run-LifecycleTests.ps1</Runner></CornerTodoTestSuite>
@@ -118,6 +124,8 @@
     <CornerTodoTestSource Include="tests/StartupTests.cs"><Suite>Startup</Suite></CornerTodoTestSource>
     <CornerTodoTestSource Include="tests/LaunchOptionsTests.cs"><Suite>Startup</Suite></CornerTodoTestSource>
     <CornerTodoTestSource Include="tests/StartupUiTests.cs"><Suite>Startup</Suite></CornerTodoTestSource>
+    <CornerTodoTestSource Include="tests/MigrationUiTests.cs"><Suite>Startup</Suite></CornerTodoTestSource>
+    <CornerTodoTestSource Include="tests/DataMigrationTests.cs"><Suite>DataMigration</Suite></CornerTodoTestSource>
     <CornerTodoTestSource Include="tests/SingleInstanceTests.cs"><Suite>Instance</Suite></CornerTodoTestSource>
     <CornerTodoTestSource Include="tests/DesktopAttachmentTests.cs"><Suite>Desktop</Suite></CornerTodoTestSource>
     <CornerTodoTestSource Include="tests/LifecycleTests.cs"><Suite>Lifecycle</Suite></CornerTodoTestSource>
@@ -163,6 +171,8 @@
     <CornerTodoPublicFile Include="docs/releases/v1.13.0.md" />
     <CornerTodoPublicFile Include="docs/releases/v1.14.0.md" />
     <CornerTodoPublicFile Include="docs/releases/v1.15.0.md" />
+    <CornerTodoPublicFile Include="docs/releases/v1.16.0.md" />
+    <CornerTodoPublicFile Include="docs/images/import-previous-data.png" />
     <CornerTodoPublicFile Include="docs/STARTUP.md" />
     <CornerTodoPublicFile Include="docs/images/normal.png" />
     <CornerTodoPublicFile Include="docs/images/urgent.png" />

@@ -26,9 +26,15 @@ namespace CornerTodo
             if (store == null) throw new ArgumentNullException("store");
             if (now == null) throw new ArgumentNullException("now");
             this.store = store; this.preview = preview; this.now = now;
-            current = TodoStateCopy.Copy(initialState);
-            if (current.Version < 1 || current.Version > TodoState.CurrentVersion)
-                throw new NotSupportedException("无法读取此版本的待办数据：" + current.Version + "。请使用支持该数据版本的程序。");
+            AdoptSavedState(initialState);
+        }
+
+        // Constructor and explicit imports receive state already committed to this store.
+        internal void AdoptSavedState(TodoState state)
+        {
+            if (state.Version < 1 || state.Version > TodoState.CurrentVersion)
+                throw new NotSupportedException("无法读取此版本的待办数据：" + state.Version + "。请使用支持该数据版本的程序。");
+            current = TodoStateCopy.Copy(state);
             current.Version = TodoState.CurrentVersion;
         }
 

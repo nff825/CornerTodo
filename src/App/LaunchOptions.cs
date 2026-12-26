@@ -9,6 +9,7 @@ namespace CornerTodo
     {
         public string DataDirectory { get; private set; }
         public bool Startup { get; private set; }
+        public bool HasExplicitDataDirectory { get; private set; }
         public bool Windowed { get; private set; }
         public bool Preview { get; private set; }
 
@@ -25,6 +26,7 @@ namespace CornerTodo
                     if (i + 1 >= args.Length || String.IsNullOrWhiteSpace(args[i + 1]) || args[i + 1].StartsWith("--", StringComparison.Ordinal))
                         throw new ArgumentException("--data-dir 后需要指定有效的数据目录。");
                     options.DataDirectory = NormalizeDirectory(args[++i]);
+                    options.HasExplicitDataDirectory = true;
                 }
                 else if (args[i] == "--startup") options.Startup = true;
                 else if (args[i] == "--windowed") options.Windowed = true;

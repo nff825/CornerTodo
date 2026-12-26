@@ -1,0 +1,115 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using CornerTodo;
+
+internal static class MigrationUiTests
+{
+    internal static void Run(string suiteRoot)
+    {
+        string root = Path.Combine(suiteRoot, "import-ui");
+        string source = Path.Combine(root, "old"), target = Path.Combine(root, "new");
+        var history = new DataLocationHistory(Path.Combine(root, "history"));
+        Check(!history.WasOffered(target) && history.RecentDirectory() == null, "History starts empty");
+        history.Record(source, true);
+        history.Record(target, false);
+        Check(history.WasOffered(target) && history.RecentDirectory() == source, "Closing acknowledges location without changing recent");
+        history.Record(target, true);
+        Check(history.RecentDirectory() == target, "Selecting current explicitly remembers it");
+        Check(LaunchOptions.Parse(new[] { "--data-dir", target }, root).HasExplicitDataDirectory &&
+            !LaunchOptions.Parse(new string[0], root).HasExplicitDataDirectory, "Explicit data path is isolated from desktop discovery");
+        var old = new TodoState(); old.Items.Add(new TodoItem { Id = "import-ui-item", Text = "示例事项", CreatedAt = DateTime.Today, DueDate = DateTime.Today.AddDays(4) });
+        old.Settings.AlwaysOnTop = true;
+        new TodoStore(source).Save(old);
+        var store = new TodoStore(target);
+        store.Save(new TodoState());
+        var service = new DataMigrationService(target);
+        var candidates = service.FindCandidates(new[] { source });
+        var window = new MainWindow(store, store.Load(), true, false);
+        try {
+            var dismissed = new DataImportWindow(service, service.Inspect(target), candidates);
+            ClickOnLoad(dismissed, "继续使用当前数据");
+            Check(dismissed.ShowDialog() != true && dismissed.UseCurrent && dismissed.Imported == null && store.Load().Items.Count == 0,
+                "Continuing with current leaves data intact");
+            var dialog = new DataImportWindow(service, service.Inspect(target), candidates);
+            ClickOnLoad(dialog, "备份并导入");
+            Check(dialog.ShowDialog() == true && dialog.Imported != null, "Import action commits");
+            window.ApplyImportedState(dialog.Imported);
+            Check(window.CurrentState.Items.Single().Id == "import-ui-item" && window.Topmost, "Main panel adopts imported tasks and layer");
+            Check(window.TrySetEdgeAutoHide(true) && store.Load().Items.Single().Id == "import-ui-item", "Next session write retains imported tasks");
+            Check(new TodoStore(Path.Combine(dialog.Imported.BackupDirectory, "BeforeImport")).Load().Items.Count == 0, "Before-import backup remains available");
+        }
+        finally { window.Dispose(); window.Close(); }
+        CheckFirstRun(root, source);
+        Console.WriteLine("  OK Migration UI comparison, keep/import choices, live settings and next save");
+    }
+
+    private static void CheckFirstRun(string root, string source)
+    {
+        string target = Path.Combine(root, "fresh");
+        var recent = new DataLocationHistory(Path.Combine(root, "first-run-history"));
+        recent.Record(source, true);
+        Check(FirstRunShowsOffer(target, recent), "Fresh manual launch discovers recent data");
+        Check(!FirstRunShowsOffer(target, recent) && recent.RecentDirectory() == source,
+            "Closing the first-run prompt is remembered and keeps the previous daily path");
+
+        string copy = Path.Combine(root, "copy");
+        Directory.CreateDirectory(copy);
+        File.Copy(Path.Combine(source, "todos.json"), Path.Combine(copy, "todos.json"));
+        Check(!FirstRunShowsOffer(copy, recent), "An identical data copy needs no import prompt");
+
+        var emptyHistory = new DataLocationHistory(Path.Combine(root, "empty-history"));
+        emptyHistory.Record(Path.Combine(root, "removed-old-location"), true);
+        Check(!FirstRunShowsOffer(Path.Combine(root, "empty"), emptyHistory) &&
+            emptyHistory.RecentDirectory() == Path.Combine(root, "removed-old-location"),
+            "A new empty folder does not displace a prior daily location");
+    }
+
+    private static bool FirstRunShowsOffer(string target, DataLocationHistory history)
+    {
+        var store = new TodoStore(target);
+        var window = new MainWindow(store, new TodoSession(store, store.Load(), false), true, false,
+            new UnavailableStartupManager(null), null, new ApplicationInteraction(), locationHistory: history);
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(15) };
+        bool sawDialog = false;
+        timer.Tick += delegate {
+            var dialog = Application.Current.Windows.OfType<DataImportWindow>().FirstOrDefault(item => item.IsVisible);
+            if (dialog != null) { sawDialog = true; dialog.Close(); }
+        };
+        try {
+            timer.Start();
+            window.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+        }
+        finally { timer.Stop(); window.Dispose(); window.Close(); }
+        return sawDialog;
+    }
+
+    private static void ClickOnLoad(Window dialog, string label)
+    {
+        dialog.ShowInTaskbar = false; dialog.Left = -10000; dialog.Top = -10000;
+        dialog.ContentRendered += delegate {
+            try { Buttons(dialog).Single(button => Object.Equals(button.Content, label)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); }
+            finally { if (dialog.IsVisible) dialog.Close(); }
+        };
+    }
+
+    private static IEnumerable<Button> Buttons(DependencyObject element)
+    {
+        var button = element as Button;
+        if (button != null) yield return button;
+        foreach (object child in LogicalTreeHelper.GetChildren(element)) {
+            var nested = child as DependencyObject;
+            if (nested != null)
+                foreach (Button found in Buttons(nested)) yield return found;
+        }
+    }
+
+    private static void Check(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+    }
+}

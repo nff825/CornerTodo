@@ -111,13 +111,20 @@ namespace CornerTodo
 
         private bool TryRead(string path, out TodoState state, out string error)
         {
+            using (var reader = new StreamReader(path, Utf8, true))
+                return TryReadDocument(reader, out state, out error);
+        }
+
+        // Reads a supplied snapshot, without running Load's repair/write-back steps.
+        internal bool TryReadDocument(TextReader reader, out TodoState state, out string error)
+        {
             state = null;
             error = null;
             try
             {
                 // Access failures are surfaced to the caller. Invalid UTF-8 is treated as
                 // damaged data, so its original bytes can be preserved and a backup tried.
-                string json = File.ReadAllText(path, Utf8);
+                string json = reader.ReadToEnd();
                 object parsed = serializer.DeserializeObject(json);
                 IDictionary<string, object> root = AsObject(parsed, "数据根节点");
                 state = FromJson(root);

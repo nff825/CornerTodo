@@ -27,13 +27,14 @@ namespace CornerTodo
                 var store = new TodoStore(options.DataDirectory);
                 TodoState state = options.Preview ? PreviewState() : store.Load();
                 IStartupManager startupManager = CreateStartupManager(options.DataDirectory);
+                DataLocationHistory history = UsesDailyLocation(options, startupManager) ? DataLocationHistory.ForCurrentUser() : null;
                 var interaction = new ApplicationInteraction();
                 RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
                 var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
                 using (var controller = new ApplicationController(
                     delegate(TodoState current) {
                         return new MainWindow(store, new TodoSession(store, current, options.Preview),
-                            options.Windowed, options.Preview, startupManager, null, interaction);
+                            options.Windowed, options.Preview, startupManager, null, interaction, locationHistory: history);
                     },
                     delegate(IApplicationWindow window) { app.MainWindow = (Window)window; },
                     delegate(int code) { app.Shutdown(code); }, interaction, new DispatcherRecoveryScheduler(app.Dispatcher))) {
@@ -55,6 +56,20 @@ namespace CornerTodo
                     finally { app.DispatcherUnhandledException -= unhandled; }
                 }
             }
+        }
+
+        internal static bool UsesDailyLocation(LaunchOptions options, IStartupManager manager)
+        {
+            if (options.Preview || options.Windowed) return false;
+            if (!options.HasExplicitDataDirectory) return true;
+            // The managed login shortcut explicitly passes --data-dir. Other
+            // explicit paths may be isolated QA runs or independent workspaces.
+            if (!options.Startup) return false;
+            try {
+                var registration = manager.Inspect();
+                return registration.IsManaged && registration.MatchesCurrent;
+            }
+            catch (Exception error) { Diagnostics.Log("Login location lookup failed: " + error.Message); return false; }
         }
 
         private static IStartupManager CreateStartupManager(string dataDirectory)

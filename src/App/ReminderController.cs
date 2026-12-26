@@ -62,6 +62,11 @@ namespace CornerTodo
         }
 
         internal int ActiveCount { get { return active.Count; } }
+        internal void ClearPending()
+        {
+            active.Clear();
+            presenter.Clear();
+        }
         internal bool IsRunning { get { return started && !disposed; } }
         internal void Start()
         {

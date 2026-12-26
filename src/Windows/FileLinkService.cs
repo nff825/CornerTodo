@@ -49,7 +49,12 @@ namespace CornerTodo
 
         public string PickFolder(Window owner, string currentPath)
         {
-            using (var dialog = new Forms.FolderBrowserDialog { Description = "选择要关联的文件夹", ShowNewFolderButton = false }) {
+            return ChooseFolder(owner, currentPath, "选择要关联的文件夹");
+        }
+
+        internal static string ChooseFolder(Window owner, string currentPath, string description)
+        {
+            using (var dialog = new Forms.FolderBrowserDialog { Description = description, ShowNewFolderButton = false }) {
                 if (IsWindowsAbsolutePath(currentPath) && Directory.Exists(currentPath)) dialog.SelectedPath = currentPath;
                 IntPtr handle = owner == null ? IntPtr.Zero : new WindowInteropHelper(owner).Handle;
                 Forms.DialogResult result = handle == IntPtr.Zero ? dialog.ShowDialog() : dialog.ShowDialog(new DialogOwner(handle));
