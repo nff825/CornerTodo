@@ -1,6 +1,6 @@
 # 开发工程说明
 
-Windows 应用版本以根目录 `VERSION` 为准。生产源码按职责归入 `src`，工程、配置与构建入口保留在根目录。
+当前 Windows 版为 [v1.19.0｜界面与交互优化](releases/v1.19.0.md)。构建版本以根目录 `VERSION` 为准，存档格式沿用 `TodoState.CurrentVersion = 8`。生产源码按职责归入 `src`，工程、配置与构建入口保留在根目录。
 
 ## 工程与共享清单
 
@@ -25,20 +25,42 @@ docs/                   使用、开发与发布说明
 
 本地运行与开发产物使用固定分区：`dist` 保留日常程序和 `Data`，脚本默认构建到 `output/build`；各版本发布文件放在 `release/v版本号`。历史构建归入 `archive/builds`，重复打包产生的备份归入 `archive/packages/v版本号/previous-bundles-*`。`output` 保留测试和离屏渲染结果；这些本机产物与归档都不进入公开源码包。
 
-数据位置取决于启动的 exe 或显式 `--data-dir` 参数。升级日常程序时应先退出、备份整个 `dist/Data`，然后只更新程序文件，继续使用同一数据目录。切换到其他输出目录运行会得到一份独立数据，不能据此判断旧数据不兼容。移动运行位置后还需检查已有登录自启动登记，按应用菜单显式更新目标。
+数据位置取决于启动的 exe 或显式 `--data-dir` 参数。升级日常程序时应先退出、备份整个 `dist/Data`，然后只更新程序文件，继续使用同一数据目录。切换到其他输出目录运行会得到一份独立数据，不能据此判断旧数据不兼容。移动运行位置后，请在「开机自启」核对程序与数据目录，按需选择「改用当前程序自启」。
 
 应用继续使用 .NET Framework 4.7.2、C# 5 和 AnyCPU。四个源码目录仍属于同一个应用项目、同一个程序集，命名空间保持 `CornerTodo`；本次不引入新的运行时依赖。
 
-生产源码按以下职责归类，完整文件列表与编译路径以根目录共享清单为准：
+下表列出常用入口。完整文件列表与编译路径见 [CornerTodo.Build.props](../CornerTodo.Build.props)。
 
-| 目录 | 文件 |
+| 目录 | 代表文件 |
 | --- | --- |
-| `src/App` | `ApplicationComposition.cs`、`ApplicationController.cs`、`ApplicationInteraction.cs`、`AssemblyInfo.cs`、`Diagnostics.cs`、`LaunchOptions.cs`、`Program.cs`、`SingleInstanceSession.cs` |
-| `src/Tasks` | `ITodoStore.cs`、`Models.cs`、`RecurringTasks.cs`、`TaskDraft.cs`、`TodoSession.cs`、`TodoStateCopy.cs`、`TodoStore.cs` |
-| `src/UI` | `AppearanceEditor.cs`、`AppearanceSettings.cs`、`GrowthLayout.cs`、`MainWindow.cs`、`PanelController.cs`、`TaskEditor.cs`、`RecurringTasksWindow.cs`、`TaskListView.cs`、`Theme.cs`、`TodoPanelView.cs` |
-| `src/Windows` | `DesktopAttachmentController.cs`、`DesktopHost.cs`、`StartupManager.cs` |
+| `src/App` | `ApplicationComposition.cs`、`ApplicationController.cs`、`ApplicationInteraction.cs`、`AssemblyInfo.cs`、`Diagnostics.cs`、`LaunchOptions.cs`、`Program.cs`、`ReminderController.cs`、`SingleInstanceSession.cs` |
+| `src/Tasks` | `ITodoStore.cs`、`Models.cs`、`RecurringTasks.cs`、`ReminderRules.cs`、`QuadrantRules.cs`、`TaskDraft.cs`、`TodoSession.cs`、`TodoStateCopy.cs`、`TodoStore.cs` |
+| `src/UI` | `MainWindow.cs`、`MainWindow.Menu.cs`、`MainWindow.DataImport.cs`、`MenuDesign.cs`、`PanelDialogs.cs`、`EditorStyles.cs`、`TaskEditor.cs`、`TaskEditor.Planning.cs`、`TodoPanelView.cs`、`TaskListView.cs`、`PanelController.cs`、`Theme.cs` |
+| `src/Windows` | `DesktopAttachmentController.cs`、`DesktopHost.cs`、`StartupManager.cs`、`DataMigrationService.cs`、`DataMigrationService.DailyBackups.cs`、`FileLinkService.cs` |
 
 `CornerTodo.csproj` 与 PowerShell 脚本读取同一份 `CornerTodo.Build.props`。修改源码列表、框架引用、测试登记或公开文件白名单时，应在这份共享清单中维护，避免 IDE、脚本测试与发布包采用不同输入。
+
+## v1.19.0 界面与交互优化（Windows）
+
+主面板右上角的「⋯」提供 13 个一级入口，分隔线不计入。菜单项在打开时按当前状态更新，例如「收起已完成」会切换为「展开已完成」。
+
+| 分组 | 一级入口 | 二级操作 |
+| --- | --- | --- |
+| 清单与视图 | 添加待办、截止日历、四象限、收起／展开已完成 | 在主面板按 `Ctrl + N` 也可添加待办 |
+| 任务与数据 | 重复任务、数据与备份 | 前者管理规则、处理遗漏周期。后者导出待办记录、导入旧数据、恢复历史备份 |
+| 外观与交互 | 外观设置、进度显示、显示方式、面板行为 | 桌面／悬浮切换与恢复清晰浅色在「显示方式」。随截止时间扩大、贴边自动收起、恢复右上角位置在「面板行为」 |
+| 应用 | 开机自启、使用说明、退出待办 | 「开机自启」显示当前程序与登记目标，预览模式禁用登记 |
+
+本次新增的界面文件均在 `src/UI`，需随 `CornerTodo.Build.props` 一起提交。
+
+| 文件 | 修改入口与验证要点 |
+| --- | --- |
+| [MainWindow.Menu.cs](../src/UI/MainWindow.Menu.cs) | `MainWindow` 的分部类负责组装主菜单、同步勾选状态与打开对话框。保留各命令的 `Tag`，调整分组时同步核对菜单路由测试 |
+| [MenuDesign.cs](../src/UI/MenuDesign.cs) | `Icon` 绘制矢量图标，`Apply` 为菜单及其子项应用样式。图标按钮保留辅助功能名称，检查子菜单、键盘焦点和选中标记 |
+| [PanelDialogs.cs](../src/UI/PanelDialogs.cs) | `PanelHelp` 呈现分组说明，`DecisionDialog` 呈现需要确认的操作及后果。取消或关闭后不应提交删除或新建空清单 |
+| [EditorStyles.cs](../src/UI/EditorStyles.cs) | `EditorStyles.Apply(this)` 在使用它的对话框中统一复选框、下拉框、折叠区样式。显式样式优先，系统高对比度下跳过这组样式 |
+
+**重复任务的日期语义**由 `TaskEditor.cs`、`TaskEditor.Planning.cs` 和 `RecurringTasks.cs` 共同体现。「规则生效日」决定从哪一天开始匹配规则。开启「设置开始日期」后，重复任务的「按重复日期」表示使用本期应发生的日期。例如每周一重复，周二才补建周一那期，计划开始日期仍为周一。测试时分别核对计划开始日期、实际创建时间和截止日期。
 
 ## 当前界面与任务操作架构
 
@@ -84,6 +106,10 @@ docs/                   使用、开发与发布说明
 
 `preview=true` 仍执行验证、命令和内存状态提交，但不调用写入接口；服务构造与快照读取也不写盘。`Session` 测试组使用假写入方、可控时钟及临时目录验证这些规则，不创建 WPF `Application`／`Window`，也不挂载真实桌面。
 
+## 历史版本的实现记录
+
+以下各节记录对应版本引入的行为。数据版本、界面提示和菜单入口可能在后续版本中调整，当前数据版本和界面入口见本文开头。
+
 ### v1.3.0 任务字段、排序与时间条
 
 - `TodoItem.Notes` 与 `TaskDraft.Notes` 保存多行纯文字，默认空；备注不参与排序和截止判断。编辑输入上限由 `TodoRules.MaxNotesLength` 统一定义，已存内容不得在加载时静默截断。
@@ -101,7 +127,7 @@ docs/                   使用、开发与发布说明
 - 编辑器仍从本地显示时刻映射回 `DueDate`。日期与小时／分钟相同且 `HasTime` 未变时，保留原始 `DueDate` 的秒、ticks 和 `Kind`；重新点选同一值不构成截止时间变化。验证失败和持久化失败都保留草稿，只有保存成功才提交编辑结果。
 - `WidgetSettings.EdgeAutoHide` 是本地布尔偏好，默认 `false`。`TodoSession.SetEdgeAutoHide` 沿用先保存后提交；`TodoStateCopy` 显式复制它，`TodoStore` 显式写入。旧 JSON 缺少该值或该值并非布尔类型时按关闭读取，其他事项和设置保持原有兼容规则，数据版本仍为 1。
 - `PanelController` 负责工作区右侧吸附、边缘收起计时和胶囊几何。首版范围是主屏右侧；不能仅因为程序启动时鼠标不在面板内就立刻收起，必须经实际进入／离开交互。鼠标离开约 800 毫秒后才收起；悬停胶囊不展开，点击才发出恢复意图。
-- 菜单、编辑和拖动阻止自动收起。胶囊状态与已有的手动 `Collapsed` 分开，时间增长刷新不会解除胶囊状态；展开时使用最新紧急程度计算尺寸。`EdgeHiddenChanged` 由窗口接线到 `TodoPanelView`，切换胶囊与原有面板内容，保持数据与几何职责分离。
+- 菜单、编辑和拖动阻止自动收起。胶囊状态与已有的手动 `Collapsed` 分开，时间增长刷新不会解除胶囊状态。展开时优先恢复本轮手动调整的临时尺寸，否则按当前紧迫度计算。`EdgeHiddenChanged` 由窗口接线到 `TodoPanelView`，切换胶囊与原有面板内容，保持数据与几何职责分离。
 - 胶囊数量由当前任务快照计算：未完成总数包含逾期项，逾期数是其中的子集。计数和提示更新不写回任务、不改变优先级或排序，胶囊仍受现有桌面层级管理。
 - 手动找回和“恢复右上角位置”会展开，待鼠标实际进入或在面板内移动、随后离开时，才重新触发自动收起，避免刚找回又立即消失。常态基准尺寸与锚点不从胶囊的临时宽高反推，关闭贴边偏好后可恢复原面板；退出与丢失宿主时应停止计时器，避免旧窗口回调继续生效。
 
@@ -132,7 +158,7 @@ README 新增的三张展示图为实际 WPF 控件渲染，分别是 `docs/imag
 - `GetRecurrenceSummary`只读；`GenerateCurrentRecurrences`仅自动生成无历史遗漏规则的当期。`ResolveMissedRecurrences(bool)`是用户确认的补建或跳过，每批至多366项；剩余仍可查询。暂停/修改后续前拦截未处理历史，恢复跳过暂停期，停止保留已生成历史与模板引用。
 - MainWindow复用刷新周期和编辑/菜单保护，忙时不生成或弹对话框，退出后停止；漏期只做一次汇总提示，并保留菜单重试入口。规则管理与漏期对话框位于RecurringTasksWindow.cs。
 - CurrentVersion=3，读取旧1/2后内存迁移，不构造时写盘；未来版本保留原文件并报错。规则/游标/发生期均参与校验和深拷贝。
-- 新增独立Recurrence测试入口，重复UI测试并入View组；全部登记功能组为12组。Mac工程链接同一模型并验证v3保留，但没有接入周期生成和管理UI；旧Macalpha1包仍不可读取新格式。
+- 新增独立 `Recurrence` 测试入口，重复任务界面测试并入 `View` 组。该版 Mac 工程链接同一模型并验证 v3 保留，但没有接入周期生成和管理界面。旧 Mac alpha.1 包仍不可读取新格式。
 
 ## v1.7.0 显示模式与视觉统一
 
@@ -155,7 +181,35 @@ README 新增的三张展示图为实际 WPF 控件渲染，分别是 `docs/imag
 - `ReminderController`与普通面板刷新分开，每5秒检查；只由本应用编辑／菜单／模态阻塞，不由普通hover阻塞。持有已认领但尚未成功展示的active批次；新的认领保存失败不妨碍已认领卡片重试。Dispose停止计时、解除事件并清理卡片。
 - `ReminderWindowPresenter`管理一个独立非激活置顶窗口，多个事项合并；相同列表只更新时间文字，避免移动点击目标。查看／完成按ID及PlanId验证当前计划，关闭只清理当前提示。MainWindow同步最新session状态并在任务变化后撤销陈旧卡片。
 - Version4显式保存所有计划与期次标记。旧1..3载入只在内存迁移，提醒默认关闭；未知未来格式不回退覆盖。Mac共享源码读写同一格式并保留提醒字段，但没有接入Mac提醒调度／卡片。原Macalpha1和旧Windows不能读v4。
-- Reminder核心与ReminderUi调度／卡片是独立测试组，提醒编辑器并入View，登记功能组共14组。真实原生焦点、投递和休眠恢复仍应独立试用；离屏图片只证明布局和控件状态。
+- `Reminder` 核心与 `ReminderUi` 调度／卡片是独立测试组，提醒编辑器并入 `View`。真实原生焦点、投递和休眠恢复仍应独立试用，离屏图片只证明布局和控件状态。
+
+## v1.18.3 重复任务与数据保护（Windows）
+
+- `GrowthLayout.Target` 优先给常态尺寸留出位置，再限制额外的放大量。折叠高度只约束折叠位置。面板移动、按钮按下以及菜单、编辑器和文件拖入期间保护交互，鼠标静止时允许生成当期事项。
+- 单条和全局入口分别传规则 ID 和空值，统计、补建和跳过共用同一范围。转为重复任务时，未来首期记入 `PreparedOccurrences`，允许在今天与首期之间增加执行日。旧格式在会话快照内识别和修正，保持 Version 8。
+- 只有主文件与滚动备份同时缺失且存在有效的每日备份才触发缺档恢复提示。空清单和取消恢复不触发自动还原。新目录优先展示最近使用的有效目录，显示上次修改时间和任务数量。
+- 普通保存及迁移提交在同一目录独占写入。保存时核对载入或上次提交的文件摘要，导入或恢复成功后会话接收该次提交的摘要。冲突保留磁盘文件与未提交的编辑内容，用户重开后核对，不做自动合并。避免混用不支持此保护的旧版程序。
+- 回归时使用独立测试目录，覆盖屏幕底边、跨日悬停、跨规则遗漏、未来日期前插、备份恢复、并发写入和提醒操作失败后重试。
+
+## v1.18.2 面板拖动与缩放修复（Windows）
+
+- 拖动范围包括顶部、列表与底部的空白处。检查移动时同时核对按钮、完成进度编辑、滚动条和任务双击，避免拦截控件的输入。
+- 两个下角在自动扩大期间均可调整大小。临时尺寸仅在本轮扩大期间生效，松手后刷新、折叠及贴边再展开应继续沿用。常态位置和尺寸仍经 `BaselineBounds` 保存，临时宽高不写入配置，数据格式保持 Version 8。
+- 紧迫度归零、切换显示模式、关闭自动扩大或重启程序后清除临时尺寸。回归时用逾期任务触发最大面板，从左下往右上拖并检查右边缘坐标，再从右下往左上拖。关闭自动扩大后调整大小并重启，确认常态尺寸已保存。
+
+## v1.18.1 清单进度输入（Windows）
+
+- 桌面宿主使用 `WS_EX_NOACTIVATE` 并返回 `MA_NOACTIVATE`。保留该行为，清单的完成条及百分比通过 `EditProgress` 打开有独立键盘焦点的 `ProgressEditor`。窗口沿用「相关文件」的定位逻辑，继承面板置顶设置。
+- 快速编辑与完整任务编辑共用 `ProgressPicker`。确认后调用 `TodoSession.SetProgress`，成功才关窗并刷新清单。切换焦点不提交、不清空输入。时间条只读，数据格式仍为 Version 8。
+- 回归检查覆盖点击入口、打开时选中数字、拖动与输入同步、校验、写入失败重试和放弃修改。桌面与悬浮模式分别核对键盘输入、Enter、Esc、窗口定位及恢复到清单。
+
+## v1.18.0 工作日重复与任务进度（Windows）
+
+- `RecurrenceOptions.Workdays` 扩展按天和按月规则，按月复用 `DayOfMonth` 表示从月初或月末数的第 1 至 23 个工作日。`ChineseHolidayCalendar` 提供节假日覆盖和日期区间计数。日历无标注时使用周一至周五。每月不够 N 天就跳过。预览、补建、提前提醒和生成共享同一套规则。
+- `PlannedStart` 以本地日期和可选时刻保存。校验时无时刻的截止日期包含全天。设定后，时间进度与自动扩大使用该起点，提醒继续以截止时间倒推。重复规则只保存是否设置和日内时刻，每期以生成日为准。
+- `Progress` 为空表示未跟踪，0 到 99 是上次未完成值。`CompletionPercent` 为已跟踪的完成事项返回 100。填写 100 时通过完成逻辑写入完成时间和提醒处理状态，恢复时沿用之前的进度。CSV 使用展示值。
+- `ProgressView.Summary` 按现有四象限设置分类，只计算已跟踪的未完成事项，等权平均后取整。收起与贴边尺寸只影响当前显示，保留普通面板尺寸。
+- 数据格式 Version 8。旧版只读加载不重写，成功保存后升级。Windows 和 Mac 共用存储代码，升级前单独备份。新增行为覆盖在 Recurrence、View、Panel 的测试中。
 
 ## v1.17.0 界面与交互体验优化（Windows）
 
@@ -295,22 +349,34 @@ msbuild .\CornerTodo.csproj /t:DescribeBuild
 
 ## 测试与调试数据
 
-功能测试入口以共享清单为准；Recurrence覆盖周期规则，显示模式与主题检查纳入相应桌面／生命周期及界面套件：
+完整功能测试可运行 `powershell -NoProfile -File .\Build.ps1 -Test`。单独排查时可按共享清单中的入口执行下列脚本。
 
 ```powershell
 powershell -NoProfile -File .\tests\Run-StoreTests.ps1
 powershell -NoProfile -File .\tests\Run-SessionTests.ps1
 powershell -NoProfile -File .\tests\Run-RecurrenceTests.ps1
+powershell -NoProfile -File .\tests\Run-ReminderTests.ps1
+powershell -NoProfile -File .\tests\Run-ReminderUiTests.ps1
 powershell -NoProfile -File .\tests\Run-GrowthLayoutTests.ps1
 powershell -NoProfile -File .\tests\Run-PanelTests.ps1
 powershell -NoProfile -File .\tests\Run-ViewTests.ps1
 powershell -NoProfile -File .\tests\Run-OffscreenUiTests.ps1
 powershell -NoProfile -File .\tests\Run-AppearanceUiTests.ps1
 powershell -NoProfile -File .\tests\Run-StartupTests.ps1
+powershell -NoProfile -File .\tests\Run-DataMigrationTests.ps1
 powershell -NoProfile -File .\tests\Run-InstanceTests.ps1
 powershell -NoProfile -File .\tests\Run-DesktopTests.ps1
 powershell -NoProfile -File .\tests\Run-LifecycleTests.ps1
 ```
+
+v1.19.0 的菜单和弹窗改动可按下表回归。发布前用独立的测试目录进行交互试用，避免在正式待办上验证删除、导入或恢复。
+
+| 测试组 | 重点 |
+| --- | --- |
+| `OffscreenUi`、`Lifecycle` | 主菜单一级入口、子菜单命令、展开与收起、退出和模态保护 |
+| `View`、`Recurrence` | 新增与编辑、重复日期和补建、完成进度校验、关联文件、日历与四象限 |
+| `AppearanceUi`、`ReminderUi`、`Reminder` | 外观预览与取消、透明度与文字颜色、提醒卡片及到期状态 |
+| `Startup`、`DataMigration` | 自启动目标、导入与恢复的选择、取消、备份和数据保护 |
 
 `Build.ps1 -Test` 执行共享清单登记的功能测试组。`Store` 套件覆盖旧字段默认、贴边布尔值的 JSON 往返、两种排序和时间进度边界。`Session` 套件按 `TestGroups=Session` 选择服务及其依赖源码，验证备注／优先级／排序／贴边设置命令、先保存后提交、保存失败与重试、状态图隔离、时间戳、预览，以及临时目录中的真实存储往返，不依赖 WPF 控件。`Panel` 套件用假宿主和可控时钟验证几何、动画、延迟收起、交互保护和展开恢复；`View` 套件检查未显示的控件树、胶囊计数、小时／分钟选择及非法输入、编辑器草稿和操作意图。离屏界面测试另外覆盖控制器、窗口与预览服务之间的基准位置保存接线。
 
@@ -343,12 +409,14 @@ Windows 发布正文按版本保存在 `docs/releases/v版本号.md`；`docs/REL
 `Package.ps1` 仍负责从公开文件清单建立干净副本，在副本中构建、测试并生成本地便携包和源码包。源码包保留 `src/App`、`src/Tasks`、`src/UI`、`src/Windows` 的目录结构，工程文件、共享清单、共享脚本与开发说明一并保留；个人待办、日志、调试输出和本机自启动登记继续排除。
 
 ```powershell
-powershell -NoProfile -File .\Package.ps1 -Version 1.7.0
+powershell -NoProfile -File .\Package.ps1 -Version 1.19.0
 ```
 
-`Package.ps1` 验证 `VERSION` 后，默认将本版产物生成到 `release\v1.7.0`；显式 `-OutputDirectory` 仍可覆盖为其他项目内目录。同一输出位置再次打包时，上一批源码目录、ZIP、摘要和报告会保存在 `archive/packages/v版本号/previous-bundles-*`，供本地回退使用；待办备份应通过原 `Data` 单独保留。
+`Package.ps1` 核对 `VERSION`、`src/App/AssemblyInfo.cs` 中的文件版本与构建所得 EXE 的版本，默认输出到 `release/v1.19.0/`。可用 `-OutputDirectory` 指定其他项目内目录。同一位置再次打包时，上一批源码目录、ZIP、摘要和报告会保存在 `archive/packages/v版本号/previous-bundles-*`，供本地回退。待办数据请另行备份整个 `Data`。
 
-这不是开发日常构建的必要步骤，也不会替用户创建仓库、上传附件或发布 GitHub Release。上传本次完整干净源码并核对测试结果后，再创建指向本次提交的 `v1.7.0` 标签，保留已有 `v1.6.0` 及更早版本的 Release 和标签。从 v1.6.0 仓库升级沿用原目录，不需要清理旧根目录源码。
+日常开发只需构建。打包脚本会分别检查两个 ZIP 的文件清单及每个文件的 SHA-256，生成 `PACKAGE-REPORT.txt` 和 `SHA256SUMS.txt`，不会上传仓库或创建 Release。将本次干净源码目录与远端当前分支逐路径核对。尤其注意 `README.md` 引用的图片应位于 `docs/images/`，历史发布说明位于 `docs/releases/`。先补齐正确路径，再清理已确认的错位副本。
+
+合并至 `main` 后，建议从该提交重新下载源码并解压至独立目录，运行 `Build.ps1 -Test` 核对线上工程。确认文档链接、测试和附件摘要后，再将 `v1.19.0` 标签指向已核验的提交。保留 Windows v1.18.3 及此前版本和 Mac 版本的原有标签与 Release。
 
 发布前运行全部测试，并以本次 `PACKAGE-REPORT.txt`、测试日志和文件摘要为核对依据；没有完成的检查不得写成已通过。打包成功不等于已经完成原生桌面实机试用，也不代表已经发布到 GitHub。
 
