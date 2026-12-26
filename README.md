@@ -2,9 +2,21 @@
 
 放在 Windows 桌面右上角的本地待办工具。用一句话记录要做的事，按需选择截止日期，完成后勾选归档。可定制颜色与透明度，默认在桌面显示，也可自行开启悬浮置顶，在其他办公窗口上方查看待办。
 
-当前 Windows 源码版本为 **v1.12.0**。另有独立的 Mac 实验性内测版，可下载文件以本仓库的 **Releases** 页面为准。
+当前 Windows 源码版本为 **v1.13.0**。另有独立的 Mac 实验性内测版，可下载文件以本仓库的 **Releases** 页面为准。
 
-Windows v1.12.0 新增「关联原文件」，可为事项关联多个本机原文件，在清单、截止日历与四象限中打开、定位或重新关联。只保存路径，移除关联或删除事项都不会删除原文件。首次成功保存将使用 Version 6 数据格式，升级前请另存整个 `Data`。详细操作见下方[关联原文件](#关联原文件)，历史变更及开发说明见 [更新记录](CHANGELOG.md) 和 [架构与构建说明](docs/DEVELOPMENT.md)。
+## v1.13.0 截止日期与记录导出
+
+- 桌面清单的截止日期旁显示星期。截止日历和清单均内置中国大陆 2027 年放假调休安排，例如 2 月 5 日（周五、除夕）标「休」，2 月 14 日（周日）标「班」。点选日历中的日期可查看当天的安排和待办。
+- 打开「⋯ → 导出待办记录…」，可导出当前保留的全部事项，也可按实际完成日期选择本季度、上季度或自选区间。跨季度任务计入实际完成的季度，每个已生成的重复期次各占一行。
+- 确认预览与条数后选择「导出 CSV」。用 Excel 或 WPS 打开文件即可查看事项、状态、创建时间、截止日期或时刻、实际完成时间和备注。未设截止或尚未完成时，对应日期留空。
+
+本版沿用 v1.12.0 的 Version 6 数据格式。升级前退出程序、备份整个 `Data` 文件夹，在原运行目录更新程序即可继续使用原记录。详见[本版发布说明](docs/releases/v1.13.0.md)。
+
+| 清单中的星期与休班 | 2027 年 2 月截止日历 | 上季度记录导出 |
+| :---: | :---: | :---: |
+| [<img src="docs/images/holiday-panel.png" width="225" alt="2 月 5 日周五放假，2 月 14 日周日补班">](docs/images/holiday-panel.png) | [<img src="docs/images/holiday-calendar.png" width="310" alt="截止日历选中 2 月 14 日，详情显示春节调休上班">](docs/images/holiday-calendar.png) | [<img src="docs/images/record-export.png" width="280" alt="按实际完成日期预览上季度的两条事项">](docs/images/record-export.png) |
+
+点击图片可查看实际 Windows 控件的完整示例。
 
 ## v1.12.0 关联原文件
 
@@ -108,9 +120,9 @@ Mac 包由 Windows 交叉构建，原生启动、菜单栏、Spaces、全屏、�
 
 ## 下载与运行
 
-Windows 便携包名为 `CornerTodo-v1.12.0-windows-portable.zip`，可下载版本以仓库的 **Releases** 为准。完整解压到可写目录，再双击 `CornerTodo.exe`。程序不需要安装。再次启动同一份程序会展开已有面板并移回右上角；退出请使用面板「⋯」菜单中的「退出待办」。
+Windows 便携包名为 `CornerTodo-v1.13.0-windows-portable.zip`，可下载版本以仓库的 **Releases** 为准。完整解压到可写目录，再双击 `CornerTodo.exe`。程序不需要安装。再次启动同一份程序会展开已有面板并移回右上角；退出请使用面板「⋯」菜单中的「退出待办」。
 
-`CornerTodo-v1.12.0-source.zip` 是源码包，含 Windows 工程与 Mac 开发分支，供阅读和构建。GitHub 自动生成的 `Source code` 压缩包也是源码快照。直接使用 Windows 程序请选择名称含 `windows-portable` 的压缩包。
+`CornerTodo-v1.13.0-source.zip` 是源码包，含 Windows 工程与 Mac 开发分支，供阅读和构建。GitHub 自动生成的 `Source code` 压缩包也是源码快照。直接使用 Windows 程序请选择名称含 `windows-portable` 的压缩包。
 
 系统目标为 **Windows 10 / 11，.NET Framework 4.7.2 或更新版本**。应用使用 C# / WPF 与 Windows 自带的框架库，没有第三方运行时依赖。桌面层显示会受到 Explorer、其他桌面工具、多显示器和缩放配置的影响，尚未保证所有环境组合的兼容性；无法连接桌面层时会提示并以普通窗口显示。
 
@@ -278,7 +290,7 @@ v1.9.0 新增截止日历。从 Windows 面板「⋯ → 截止日历…」打�
 
 v1.4.0 及更早的旧事项、截止日期与已有设置继续读取。旧数据缺少贴边字段时默认关闭；缺少备注、优先级或排序字段时采用空备注、中优先级和截止时间优先。升级前先退出旧程序并单独备份整个 `Data`，再替换程序文件、保留原数据。
 
-v1.12.0 使用 **Version 6** 数据格式，保存事项与重复规则的原文件路径。旧 Version 1～5 正常载入时只在内存迁移，缺少关联字段时使用空列表，首次成功保存后写入 Version 6。旧任务与规则缺少重要标记时默认未标重要，紧急范围默认 24 小时；缺少文字大小设置时使用 100%。原有日期、提醒、重复规则和显示设置继续保留，未知数据版本保留原文件并明确报错。
+v1.13.0 使用 **Version 6** 数据格式，保存事项与重复规则的原文件路径。旧 Version 1～5 正常载入时只在内存迁移，缺少关联字段时使用空列表，首次成功保存后写入 Version 6。旧任务与规则缺少重要标记时默认未标重要，紧急范围默认 24 小时；缺少文字大小设置时使用 100%。原有日期、提醒、重复规则和显示设置继续保留，未知数据版本保留原文件并明确报错。
 
 **Windows v1.11.0 及更早版本和已分发的 Mac 内测程序均无法读取 Version 6。升级前请另存整个 `Data`，回退时先恢复升级前的完整备份，再运行旧程序。** `todos.json.bak` 会随保存滚动更新，升级前的独立备份需另行保留。关联的原文件需要另外保管，不包含在 `Data` 备份中。
 
@@ -298,7 +310,7 @@ v1.12.0 使用 **Version 6** 数据格式，保存事项与重复规则的原文
 | `archive/packages` | 历次打包结果和回退存档 |
 | `output` 下其他目录 | 测试记录、界面渲染和验证产物 |
 
-`release/v1.12.0` 是本版的打包输出目录，内部文件保留 `CornerTodo-v1.12.0-…` 完整名称。重复打包时，上一批文件会存入 `archive/packages/v版本号/previous-bundles-*`。待办数据备份仍在对应的 `Data` 内。`dist`、`release`、`archive` 和开发输出均留在本机。
+`release/v1.13.0` 是本版的打包输出目录，内部文件保留 `CornerTodo-v1.13.0-…` 完整名称。重复打包时，上一批文件会存入 `archive/packages/v版本号/previous-bundles-*`。待办数据备份仍在对应的 `Data` 内。`dist`、`release`、`archive` 和开发输出均留在本机。
 
 ## 从源码构建
 
@@ -360,16 +372,16 @@ powershell -NoProfile -File .\Build.ps1 -Test -OutputDirectory output\dev
 维护者可运行下面的命令。脚本会从公开源码清单建立干净副本，在副本中构建并运行现有测试，再将新程序打包；不会从日常 `dist` 目录复制个人数据。
 
 ```powershell
-powershell -NoProfile -File .\Package.ps1 -Version 1.12.0
+powershell -NoProfile -File .\Package.ps1 -Version 1.13.0
 ```
 
-默认按 `VERSION` 输出到对应的 `release\v版本号`，本版输出目录为 `release\v1.12.0`。可使用 `-OutputDirectory` 指定其他项目内目录。产物包括：
+默认按 `VERSION` 输出到对应的 `release\v版本号`，本版输出目录为 `release\v1.13.0`。可使用 `-OutputDirectory` 指定其他项目内目录。产物包括：
 
-- `CornerTodo-v1.12.0-source.zip`
-- `CornerTodo-v1.12.0-windows-portable.zip`
+- `CornerTodo-v1.13.0-source.zip`
+- `CornerTodo-v1.13.0-windows-portable.zip`
 - `SHA256SUMS.txt`
 
-`release\v1.12.0\CornerTodo-v1.12.0-source` 是包含 `src`、工程与构建入口的干净源码展开目录，可将其中的内容上传到 GitHub。从 v1.11.0 仓库更新时沿用现有目录结构。确认源码更新完整后，再创建 v1.12.0 标签，并保留 v1.11.0 及更早的 Release 和标签。发布前运行全部测试，并核对本次 `PACKAGE-REPORT.txt` 与文件摘要。完整的网页操作步骤见 [发布说明](docs/PUBLISHING.md)。
+`release\v1.13.0\CornerTodo-v1.13.0-source` 是包含 `src`、工程与构建入口的干净源码展开目录，可将其中的内容上传到 GitHub。从 v1.12.0 仓库更新时沿用现有目录结构。确认源码更新完整后，再创建 v1.13.0 标签，并保留 v1.12.0 及更早的 Release 和标签。发布前运行全部测试，并核对本次 `PACKAGE-REPORT.txt` 与文件摘要。完整的网页操作步骤见 [发布说明](docs/PUBLISHING.md)。
 
 ## 许可证
 

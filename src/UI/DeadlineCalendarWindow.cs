@@ -25,6 +25,7 @@ namespace CornerTodo
         private readonly Button previous, next, today, overdue, unscheduled;
         private readonly CheckBox includeCompleted;
         private readonly TextBlock monthTitle, detailTitle, detailCount, empty, status;
+        private readonly TextBlock restLegend, workLegend, detailHoliday;
         private readonly Grid calendar;
         private readonly Border calendarSurface, detailSurface;
         private readonly ScrollViewer calendarScroll, detailsScroll;
@@ -79,6 +80,13 @@ namespace CornerTodo
             today = ActionButton("今天", "今天", delegate { SelectDate(RecurringTasks.LocalDate(this.now), false); });
             AutomationProperties.SetAutomationId(today, "CalendarToday");
             today.Margin = new Thickness(0, 0, 13, 5); toolbar.Children.Add(today);
+            restLegend = HolidayLabel("休 放假");
+            workLegend = HolidayLabel("班 补班");
+            foreach (TextBlock label in new[] { restLegend, workLegend }) {
+                label.Margin = new Thickness(0, 0, 8, 5);
+                label.ToolTip = "中国大陆 · 2027 年放假调休安排";
+                toolbar.Children.Add(label);
+            }
             includeCompleted = new CheckBox { Content = "显示已完成", VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 12, 5), Padding = new Thickness(4, 3, 4, 3) };
             AutomationProperties.SetAutomationId(includeCompleted, "CalendarIncludeCompleted");
@@ -116,8 +124,12 @@ namespace CornerTodo
             var detailHeading = new StackPanel { Margin = new Thickness(0, 0, 0, 9) };
             detailTitle = Theme.Text("", 19, Theme.Ink); detailTitle.FontWeight = FontWeights.SemiBold;
             AutomationProperties.SetAutomationId(detailTitle, "CalendarDetailTitle");
+            detailHoliday = HolidayLabel("");
+            AutomationProperties.SetAutomationId(detailHoliday, "CalendarDetailHoliday");
+            detailHoliday.Margin = new Thickness(0, 5, 0, 0);
             detailCount = Theme.Text("", 12, Theme.Muted); detailCount.Margin = new Thickness(0, 5, 0, 0);
-            detailHeading.Children.Add(detailTitle); detailHeading.Children.Add(detailCount); details.Children.Add(detailHeading);
+            detailHeading.Children.Add(detailTitle); detailHeading.Children.Add(detailHoliday);
+            detailHeading.Children.Add(detailCount); details.Children.Add(detailHeading);
             detailRows = new StackPanel();
             empty = Theme.Text("", 13, Theme.Muted); empty.Margin = new Thickness(0, 10, 0, 8);
             detailRows.Children.Add(empty);
@@ -163,6 +175,8 @@ namespace CornerTodo
             detailSurface.Background = cellTint;
             monthTitle.Foreground = detailTitle.Foreground = palette.Ink;
             detailCount.Foreground = empty.Foreground = palette.Muted;
+            StyleHoliday(restLegend, false, palette);
+            StyleHoliday(workLegend, true, palette);
             status.Foreground = palette.Warning;
             includeCompleted.Foreground = palette.Ink;
             foreach (Button button in new[] { previous, next, today, unscheduled }) button.Style = palette.ActionButtonStyle;
@@ -257,6 +271,8 @@ namespace CornerTodo
             calendar.MinHeight = 33 + 78 * Math.Max(1, palette.TextScale) * weeks;
             DateTime localToday = RecurringTasks.LocalDate(now);
             monthTitle.Text = month.ToString("yyyy年M月", Chinese);
+            restLegend.Visibility = workLegend.Visibility = cells.Any(cell => cell.Holiday != null)
+                ? Visibility.Visible : Visibility.Collapsed;
             previous.IsEnabled = month != DateTime.MinValue.Date;
             next.IsEnabled = month.Year != 9999 || month.Month != 12;
             for (int index = 0; index < Weekdays.Length; index++) {
@@ -292,6 +308,12 @@ namespace CornerTodo
                 default:
                     detailTitle.Text = selectedDate.ToString("M月d日 · dddd", Chinese);
                     empty.Text = "这一天没有待办。"; items = data.ItemsOn(selectedDate); break;
+            }
+            HolidayAnnotation holiday = detailMode == DetailMode.Date ? ChineseHolidayCalendar.On(selectedDate) : null;
+            detailHoliday.Visibility = holiday == null ? Visibility.Collapsed : Visibility.Visible;
+            if (holiday != null) {
+                detailHoliday.Text = holiday.Description;
+                StyleHoliday(detailHoliday, holiday.IsWorkday, palette);
             }
             int completed = items.Count(item => item.IsCompleted);
             detailCount.Text = (items.Count - completed) + " 项待办" + (completed == 0 ? "" : " · " + completed + " 项已完成");
@@ -345,6 +367,22 @@ namespace CornerTodo
 
         private static DateTime FirstOfMonth(DateTime date) { return new DateTime(date.Year, date.Month, 1); }
 
+        private static TextBlock HolidayLabel(string text)
+        {
+            var label = Theme.Text(text, 12, Theme.Ink);
+            label.HorizontalAlignment = HorizontalAlignment.Left; label.VerticalAlignment = VerticalAlignment.Center;
+            label.Padding = new Thickness(3, 0, 3, 0); label.FontWeight = FontWeights.SemiBold;
+            label.TextWrapping = TextWrapping.NoWrap;
+            return label;
+        }
+
+        private static void StyleHoliday(TextBlock label, bool workday, PanelPalette palette)
+        {
+            label.Foreground = workday ? palette.Urgent : palette.Accent;
+            label.Background = workday ? palette.WorkdayTint : palette.HolidayTint;
+            label.FontSize = 12 * palette.TextScale;
+        }
+
         private static Brush Tint(Color color, byte alpha)
         {
             var brush = new SolidColorBrush(Color.FromArgb(alpha, color.R, color.G, color.B));
@@ -386,8 +424,9 @@ namespace CornerTodo
         private sealed class DayCell
         {
             internal readonly DateTime? Date;
+            internal readonly HolidayAnnotation Holiday;
             internal readonly Button Button;
-            private readonly TextBlock dayNumber, late, extra;
+            private readonly TextBlock dayNumber, holidayMark, late, extra;
             private readonly TextBlock[] titles = new TextBlock[2];
             private readonly TextBlock[] dots = new TextBlock[2];
             private readonly Grid[] previews = new Grid[2];
@@ -395,15 +434,22 @@ namespace CornerTodo
             internal DayCell(DateTime? date, ControlTemplate template)
             {
                 Date = date;
+                Holiday = date.HasValue ? ChineseHolidayCalendar.On(date.Value) : null;
                 var content = new StackPanel { ClipToBounds = true };
                 Button = new Button { Content = content, Template = template, Padding = new Thickness(5, 2, 5, 2),
                     Cursor = Cursors.Hand, IsEnabled = date.HasValue, IsTabStop = false };
                 if (date.HasValue) AutomationProperties.SetAutomationId(Button, "CalendarDay_" + date.Value.ToString("yyyyMMdd", CultureInfo.InvariantCulture));
-                var heading = new DockPanel { LastChildFill = true, Margin = new Thickness(0, 0, 0, 1) };
-                late = Theme.Text("逾期", 10, Theme.Urgent); late.VerticalAlignment = VerticalAlignment.Center;
-                DockPanel.SetDock(late, Dock.Right); heading.Children.Add(late);
+                var heading = new WrapPanel { Margin = new Thickness(0, 0, 0, 1) };
                 dayNumber = Theme.Text(date.HasValue ? date.Value.Day.ToString(Chinese) : "", 14, Theme.Ink);
-                heading.Children.Add(dayNumber); content.Children.Add(heading);
+                heading.Children.Add(dayNumber);
+                if (Holiday != null) {
+                    holidayMark = HolidayLabel(Holiday.Mark);
+                    holidayMark.Margin = new Thickness(3, 0, 0, 0);
+                    heading.Children.Add(holidayMark);
+                }
+                late = Theme.Text("逾期", 10, Theme.Urgent); late.VerticalAlignment = VerticalAlignment.Center;
+                late.Margin = new Thickness(3, 0, 0, 0);
+                heading.Children.Add(late); content.Children.Add(heading);
                 for (int index = 0; index < titles.Length; index++) {
                     var row = new Grid(); previews[index] = row;
                     row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(11) });
@@ -423,6 +469,7 @@ namespace CornerTodo
             {
                 int count = items == null ? 0 : items.Count;
                 dayNumber.FontSize = 14 * palette.TextScale;
+                if (Holiday != null) StyleHoliday(holidayMark, Holiday.IsWorkday, palette);
                 late.FontSize = extra.FontSize = 10 * palette.TextScale;
                 int lateCount = count == 0 ? 0 : items.Count(item => TodoRules.IsOverdue(item, now));
                 Button.IsTabStop = tabStop;
@@ -446,7 +493,7 @@ namespace CornerTodo
                 extra.Text = count > 2 ? "+" + (count - 2) + " 项" : "";
                 extra.Foreground = palette.Muted;
                 extra.Visibility = count > 2 ? Visibility.Visible : Visibility.Collapsed;
-                string name = Date.Value.ToString("yyyy年M月d日 dddd", Chinese) + (today ? "，今天" : "") +
+                string name = Date.Value.ToString("yyyy年M月d日 dddd", Chinese) + (Holiday == null ? "" : "，" + Holiday.Description) + (today ? "，今天" : "") +
                     (selected ? "，已选中" : "") + (currentMonth ? "，" + count + " 项" : "，相邻月份") +
                     (lateCount > 0 ? "，其中逾期 " + lateCount + " 项" : "");
                 AutomationProperties.SetName(Button, name);

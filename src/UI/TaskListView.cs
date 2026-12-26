@@ -135,21 +135,33 @@ namespace CornerTodo
             Grid.SetColumn(details, 1); titleLine.Children.Add(details); textArea.Children.Add(titleLine);
             var due = Theme.Text(AttentionLabel(item, now), (overdue || urgent ? 13 : 12) * palette.TextScale, overdue ? palette.Warning : urgent ? palette.Urgent : palette.Muted);
             due.Tag = "deadline";
-            due.Margin = new Thickness(0, 4, 0, 0);
-            textArea.Children.Add(due);
+            var dateLine = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+            dateLine.Children.Add(due);
+            HolidayAnnotation holiday = item.HasDeadline ? ChineseHolidayCalendar.On(item.DueDate) : null;
+            if (holiday != null) {
+                var badge = Theme.Text(holiday.Mark, 11 * palette.TextScale, holiday.IsWorkday ? palette.Urgent : palette.Accent);
+                badge.FontWeight = FontWeights.SemiBold; badge.TextWrapping = TextWrapping.NoWrap;
+                badge.VerticalAlignment = VerticalAlignment.Center; badge.Margin = new Thickness(4, 0, 0, 0);
+                badge.Padding = new Thickness(3, 0, 3, 0); badge.ToolTip = holiday.Description;
+                badge.Background = holiday.IsWorkday ? palette.WorkdayTint : palette.HolidayTint;
+                AutomationProperties.SetName(badge, holiday.Description);
+                dateLine.Children.Add(badge);
+            }
+            textArea.Children.Add(dateLine);
             if (!item.IsCompleted && item.HasDeadline) textArea.Children.Add(TimeBar(item, now, palette));
             Grid.SetColumn(textArea, 1); row.Children.Add(textArea);
             DateTime localDue = item.DueDate.Kind == DateTimeKind.Utc ? item.DueDate.ToLocalTime() : item.DueDate;
             string description = item.Text + (item.HasDeadline ? "\n截止：" + localDue.ToString(item.HasTime ? "yyyy年M月d日 HH:mm" : "yyyy年M月d日") : "\n未设截止");
+            if (holiday != null) description += " · " + holiday.Description;
             if (!String.IsNullOrEmpty(item.RepeatLabel)) description += "\n重复：" + item.RepeatLabel;
             if (reminderDescription != null) description += "\n提醒：" + reminderDescription;
             var rowTip = new ToolTip { Content = description + (item.IsCompleted || !item.HasDeadline ? "" : "\n" + ProgressLabel(item, now)) };
             row.ToolTip = rowTip;
-            if (!item.IsCompleted && item.HasDeadline) timeRefreshers.Add(delegate(DateTime current) {
+            if (item.HasDeadline) timeRefreshers.Add(delegate(DateTime current) {
                 bool past = TodoRules.IsOverdue(item, current), soon = TodoRules.IsUrgent(item, current);
                 due.Text = AttentionLabel(item, current);
                 due.Foreground = past ? palette.Warning : soon ? palette.Urgent : palette.Muted;
-                rowTip.Content = description + "\n" + ProgressLabel(item, current);
+                if (!item.IsCompleted) rowTip.Content = description + "\n" + ProgressLabel(item, current);
             });
             var menu = new ContextMenu();
             bool repeated = !String.IsNullOrEmpty(item.RecurringRuleId);
@@ -213,7 +225,8 @@ namespace CornerTodo
 
         private static string AttentionLabel(TodoItem item, DateTime now)
         {
-            return TodoRules.FormatAttention(item, now) + (String.IsNullOrEmpty(item.RepeatLabel) ? "" : " · ↻ " + item.RepeatLabel);
+            return TodoRules.FormatDue(item, now, true) + TodoRules.AttentionSuffix(item, now)
+                + (String.IsNullOrEmpty(item.RepeatLabel) ? "" : " · ↻ " + item.RepeatLabel);
         }
 
         private static string ProgressLabel(TodoItem item, DateTime now)

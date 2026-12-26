@@ -97,6 +97,15 @@ namespace CornerTodo
                 </ControlTemplate.Triggers>
               </ControlTemplate></Setter.Value></Setter></Style>");
         }
+        public static Style SegmentedOption()
+        {
+            return (Style)System.Windows.Markup.XamlReader.Parse(@"<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='RadioButton'>
+<Setter Property='Foreground' Value='#173D4F'/><Setter Property='Background' Value='#FFFFFF'/><Setter Property='BorderBrush' Value='#BDD0D8'/><Setter Property='Padding' Value='12,7'/><Setter Property='HorizontalContentAlignment' Value='Center'/>
+<Setter Property='Template'><Setter.Value><ControlTemplate TargetType='RadioButton'><Border x:Name='surface' CornerRadius='4' BorderThickness='1' BorderBrush='{TemplateBinding BorderBrush}' Background='{TemplateBinding Background}' Padding='{TemplateBinding Padding}'><ContentPresenter HorizontalAlignment='{TemplateBinding HorizontalContentAlignment}' RecognizesAccessKey='True'/></Border>
+<ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='surface' Property='BorderBrush' Value='#187C87'/></Trigger><Trigger Property='IsChecked' Value='True'><Setter Property='Background' Value='#187C87'/><Setter Property='Foreground' Value='White'/><Setter Property='BorderBrush' Value='#187C87'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='surface' Property='BorderBrush' Value='#0C5363'/><Setter TargetName='surface' Property='BorderThickness' Value='2'/></Trigger><Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='0.5'/></Trigger></ControlTemplate.Triggers>
+</ControlTemplate></Setter.Value></Setter></Style>");
+        }
+
         public static Style CircleCheck()
         {
             return (Style)XamlReader.Parse(@"<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='CheckBox'>
@@ -121,6 +130,7 @@ namespace CornerTodo
         public readonly SolidColorBrush Accent;
         public readonly SolidColorBrush Warning;
         public readonly SolidColorBrush Urgent;
+        public readonly SolidColorBrush HolidayTint, WorkdayTint;
         public readonly SolidColorBrush Separator;
         public readonly SolidColorBrush ToolbarBackground;
         public readonly SolidColorBrush ToolbarBorder;
@@ -142,6 +152,8 @@ namespace CornerTodo
             Accent = Hex(dark ? "#79D2E5" : "#2B8196");
             Warning = Hex(dark ? "#FFB4AB" : "#A1463C");
             Urgent = Hex(dark ? "#F6CA75" : "#98651D");
+            HolidayTint = Frozen(Color.FromArgb(36, Accent.Color.R, Accent.Color.G, Accent.Color.B));
+            WorkdayTint = Frozen(Color.FromArgb(36, Urgent.Color.R, Urgent.Color.G, Urgent.Color.B));
             Separator = Frozen(dark ? Color.FromArgb(55, 255, 255, 255) : Color.FromArgb(45, 25, 60, 80));
             // Use one restrained, theme-derived surface for both toolbar and add
             // action. A minimum fill alpha keeps both entry points findable even

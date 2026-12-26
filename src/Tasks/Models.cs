@@ -168,6 +168,11 @@ namespace CornerTodo
 
         public static string FormatDue(TodoItem item, DateTime now)
         {
+            return FormatDue(item, now, false);
+        }
+
+        internal static string FormatDue(TodoItem item, DateTime now, bool includeWeekday)
+        {
             if (item == null) throw new ArgumentNullException("item");
             if (!item.HasDeadline) return "未设截止";
             DateTime due = LocalTime(item.DueDate);
@@ -178,20 +183,25 @@ namespace CornerTodo
             else if (days == 1) date = "明天";
             else if (days == -1) date = "昨天";
             else date = due.ToString(due.Year == today.Year ? "M月d日" : "yyyy年M月d日", CultureInfo.InvariantCulture);
-            return item.HasTime ? date + " " + due.ToString("HH:mm", CultureInfo.InvariantCulture) : date;
+            if (includeWeekday) date += "（周" + "日一二三四五六"[(int)due.DayOfWeek] + "）";
+            return item.HasTime ? date + (includeWeekday ? "" : " ") + due.ToString("HH:mm", CultureInfo.InvariantCulture) : date;
         }
 
         public static string FormatAttention(TodoItem item, DateTime now)
         {
-            string due = FormatDue(item, now);
-            if (item.IsCompleted || !item.HasDeadline) return due;
+            return FormatDue(item, now) + AttentionSuffix(item, now);
+        }
+
+        internal static string AttentionSuffix(TodoItem item, DateTime now)
+        {
+            if (item.IsCompleted || !item.HasDeadline) return "";
             DateTime localNow = LocalTime(now);
             DateTime deadline = Deadline(item);
             if (IsOverdue(item, localNow))
-                return due + " · 已逾期" + ElapsedLabel(localNow - deadline);
+                return " · 已逾期" + ElapsedLabel(localNow - deadline);
             if (IsUrgent(item, localNow))
-                return due + " · 剩余" + RemainingLabel(deadline - localNow);
-            return due;
+                return " · 剩余" + RemainingLabel(deadline - localNow);
+            return "";
         }
 
         public static IEnumerable<TodoItem> Pending(TodoState state)

@@ -283,6 +283,8 @@ namespace CornerTodo
             calendar.Click += delegate { OpenDeadlineCalendar(); }; menu.Items.Add(calendar);
             var quadrants = new MenuItem { Header = "四象限…", Tag = "quadrant-view" };
             quadrants.Click += delegate { OpenQuadrants(); }; menu.Items.Add(quadrants);
+            var export = new MenuItem { Header = "导出待办记录…", Tag = "export-records" };
+            export.Click += delegate { OpenRecordExport(); }; menu.Items.Add(export);
             var recurring = new MenuItem { Header = "管理重复任务…", Tag = "recurring-management" };
             recurring.Click += delegate { ManageRecurringTasks(); }; menu.Items.Add(recurring);
             var catchUp = new MenuItem { Header = "处理遗漏周期…", Tag = "recurring-catch-up" };
@@ -379,6 +381,21 @@ namespace CornerTodo
         }
 
         private void Edit(TodoItem item) { EditTask(item, false); }
+
+        private void OpenRecordExport()
+        {
+            if (disposed || HostLost || applicationInteraction.IsBusy) return;
+            try {
+                using (applicationInteraction.EnterModal()) {
+                    interaction.StopAnimation();
+                    RevealFromEdge();
+                    var window = new RecordExportWindow(session.Snapshot(), DateTime.Now);
+                    FitPanelDialog(window);
+                    ShowChildDialog(window);
+                }
+            }
+            finally { ResumeAttention(); }
+        }
 
         private void OpenDeadlineCalendar()
         {
@@ -549,7 +566,7 @@ namespace CornerTodo
             finally { applicationInteraction.EditorOpen = false; ResumeAttention(); }
         }
 
-        private void FitRecurringWindow(Window child)
+        private void FitPanelDialog(Window child)
         {
             Rect area = DesktopHost.WorkArea(this);
             FitWindowToWorkArea(child, area);
@@ -585,7 +602,7 @@ namespace CornerTodo
                 var manager = new RecurringTasksWindow(session.Snapshot,
                     delegate(string id) { EditRecurringRule(id, true); }, SetRecurringPaused, StopRecurringRule,
                     delegate { ResolveMissedRecurrences(true); }, null, session.GetRecurrenceSummary);
-                FitRecurringWindow(manager); ShowChildDialog(manager);
+                FitPanelDialog(manager); ShowChildDialog(manager);
                 state = session.Snapshot(); Render();
             }
             finally { applicationInteraction.EditorOpen = false; ResumeAttention(); }
@@ -628,7 +645,7 @@ namespace CornerTodo
                     return saved;
                 }, RecurringTasks.Copy(rule.Recurrence), true, state.Settings.QuadrantUrgentHours, fileLinkService);
                 editor.SaveErrorProvider = delegate { return saveError; };
-                FitRecurringWindow(editor);
+                FitPanelDialog(editor);
                 if (ShowChildDialog(editor) == true) { state = session.Snapshot(); Render(); ShowStatus("后续规则已更新，已生成事项与完成历史保持原样。"); }
             }
             finally { applicationInteraction.EditorOpen = previousEditor; if (!nested) ResumeAttention(); }
@@ -703,7 +720,7 @@ namespace CornerTodo
                 var dialog = new RecurrenceCatchUpWindow(summary.MissedCount, summary.DueTodayCount, delegate(bool include) {
                     return Execute(delegate { generated = session.ResolveMissedRecurrences(include); }, "遗漏周期未保存，仍可重试。", false);
                 });
-                FitRecurringWindow(dialog);
+                FitPanelDialog(dialog);
                 if (ShowChildDialog(dialog) == true) {
                     state = session.Snapshot(); Render();
                     long remaining = session.GetRecurrenceSummary().MissedCount;

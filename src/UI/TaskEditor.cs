@@ -219,7 +219,7 @@ namespace CornerTodo
             var priorityLabel = Theme.Text("优先级", 13, Theme.Muted); priorityLabel.Margin = new Thickness(0, 16, 0, 7); fields.Children.Add(priorityLabel);
             var priorities = new Grid();
             for (int i = 0; i < 3; i++) priorities.ColumnDefinitions.Add(new ColumnDefinition());
-            Style priorityStyle = PriorityStyle();
+            Style priorityStyle = Theme.SegmentedOption();
             highPriority = PriorityOption("高", TaskPriority.High, priorityStyle);
             normalPriority = PriorityOption("中", TaskPriority.Normal, priorityStyle);
             lowPriority = PriorityOption("低", TaskPriority.Low, priorityStyle);
@@ -428,15 +428,6 @@ namespace CornerTodo
             var option = new RadioButton { Content = label, Tag = priority, GroupName = "task-priority", Style = style,
                 Margin = new Thickness(priority == TaskPriority.High ? 0 : 5, 0, priority == TaskPriority.Low ? 0 : 5, 0) };
             AutomationProperties.SetName(option, "优先级：" + label); return option;
-        }
-
-        private static Style PriorityStyle()
-        {
-            return (Style)System.Windows.Markup.XamlReader.Parse(@"<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' TargetType='RadioButton'>
-<Setter Property='Foreground' Value='#173D4F'/><Setter Property='Background' Value='#FFFFFF'/><Setter Property='BorderBrush' Value='#BDD0D8'/><Setter Property='Padding' Value='12,7'/><Setter Property='HorizontalContentAlignment' Value='Center'/>
-<Setter Property='Template'><Setter.Value><ControlTemplate TargetType='RadioButton'><Border x:Name='surface' CornerRadius='4' BorderThickness='1' BorderBrush='{TemplateBinding BorderBrush}' Background='{TemplateBinding Background}' Padding='{TemplateBinding Padding}'><ContentPresenter HorizontalAlignment='{TemplateBinding HorizontalContentAlignment}' RecognizesAccessKey='True'/></Border>
-<ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='surface' Property='BorderBrush' Value='#187C87'/></Trigger><Trigger Property='IsChecked' Value='True'><Setter Property='Background' Value='#187C87'/><Setter Property='Foreground' Value='White'/><Setter Property='BorderBrush' Value='#187C87'/></Trigger><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='surface' Property='BorderBrush' Value='#0C5363'/><Setter TargetName='surface' Property='BorderThickness' Value='2'/></Trigger><Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='0.5'/></Trigger></ControlTemplate.Triggers>
-</ControlTemplate></Setter.Value></Setter></Style>");
         }
 
         private void UpdateNotesCount()
