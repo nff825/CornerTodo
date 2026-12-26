@@ -45,7 +45,8 @@ internal static class EdgeUiTests
                 "Opening an ordinary menu snapped a paused growth animation to its final size.");
             menu.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent, menu));
             window.Interaction.UpdateExpansion(1, false, true, true);
-            MenuItem edge = menu.Items.OfType<MenuItem>().Single(item => Object.Equals(item.Tag, "edge-auto-hide"));
+            MenuItem behavior = menu.Items.OfType<MenuItem>().Single(item => Object.Equals(item.Tag, "panel-behavior"));
+            MenuItem edge = behavior.Items.OfType<MenuItem>().Single(item => Object.Equals(item.Tag, "edge-auto-hide"));
             Assert(!edge.IsChecked && edge.IsCheckable, "The optional mode was not exposed as an unchecked menu item.");
             edge.IsChecked = true; Click(edge);
             Assert(window.CurrentState.Settings.EdgeAutoHide && store.Load().Settings.EdgeAutoHide,
@@ -96,7 +97,7 @@ internal static class EdgeUiTests
             menu.RaiseEvent(new RoutedEventArgs(ContextMenu.ClosedEvent, menu));
             window.Interaction.PollEdgeAutoHide(); clock = clock.AddMilliseconds(800); window.Interaction.PollEdgeAutoHide();
             Assert(window.Interaction.IsEdgeHidden, "Closing the menu did not permit hiding again.");
-            MenuItem reset = menu.Items.OfType<MenuItem>().Single(item => Object.Equals(item.Header, "恢复右上角位置"));
+            MenuItem reset = behavior.Items.OfType<MenuItem>().Single(item => Object.Equals(item.Header, "恢复右上角位置"));
             Click(reset); clock = clock.AddSeconds(3); window.Interaction.PollEdgeAutoHide();
             Assert(!window.Interaction.IsEdgeHidden && window.Panel.Surface.Child == window.Panel.Root,
                 "The reset menu did not provide a stable way to find the panel.");

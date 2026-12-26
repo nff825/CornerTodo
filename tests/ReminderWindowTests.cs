@@ -81,6 +81,22 @@ internal static class ReminderWindowTests
             item.DueDate = Now.AddDays(1).AddHours(2).AddMinutes(30).ToUniversalTime();
             Check(ReminderWindow.Remaining(item, Now.ToUniversalTime()) == "距截止还有1天2小时30分钟", "UTC deadlines changed elapsed-time presentation.");
         }
+        DateTime tick = Now;
+        var changing = new ReminderWindow(delegate { return tick; });
+        try {
+            var sample = ReminderControllerTests.Item("status");
+            sample.DueDate = Now.AddMinutes(1);
+            changing.UpdateItems(new[] { sample }, null, null);
+            var text = Descendants<TextBlock>(changing.Content).Single(t => t.Text == "距截止还有1分钟");
+            Brush early = text.Foreground;
+            tick = Now.AddMinutes(2);
+            changing.UpdateItems(new[] { sample }, null, null);
+            Check(text.Text == "已逾期1分钟" && text.Foreground == Theme.Warning && text.Foreground != early,
+                "The status badge must update both color and text as a reminder becomes overdue.");
+            Check(!String.IsNullOrWhiteSpace(System.Windows.Automation.AutomationProperties.GetName(Find(changing, "reminder-dismiss"))),
+                "The icon-only dismissal needs an accessible action name.");
+        }
+        finally { changing.Close(); }
         Console.WriteLine("PASS: " + checks + " reminder card/actions/layout/format assertions; real controls rendered offscreen, no Window.Show or native notifications.");
     }
 

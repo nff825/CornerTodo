@@ -37,6 +37,10 @@ internal static class RecordExportWindowTests
             Check(Count(window) == 4 && save.IsEnabled, "All records must include unfinished and unscheduled tasks.");
             Get<RadioButton>(window, "ExportByDate").IsChecked = true;
             Check(Count(window) == 1, "Current-quarter records must use actual completion dates.");
+            Check(Get<RadioButton>(window, "ExportCurrent").IsChecked == true &&
+                Get<RadioButton>(window, "ExportByDate").IsChecked == true, "Scope and date options should retain independent selections.");
+            Check(Get<DataGrid>(window, "ExportPreview").MinRowHeight >= 30 && Get<TextBlock>(window, "ExportCount").Parent is WrapPanel,
+                "The preview should keep its row spacing and count next to the table heading.");
             Get<RadioButton>(window, "ExportPrevious").IsChecked = true;
             Check(Count(window) == 2 && Get<TextBlock>(window, "ExportRange").Text == "2026年10月1日 — 2026年12月31日",
                 "Previous-quarter dates crossed a year incorrectly.");

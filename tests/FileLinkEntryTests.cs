@@ -57,7 +57,7 @@ internal static class FileLinkEntryTests
         Click(Find<Button>(view.Surface, "TaskFiles_done"));
         Check(requested.Id == "done", "Completed tasks cannot open retained file associations.");
         var emptyRow = Elements<Grid>(view.Surface).Single(row => Object.Equals(row.Tag, "empty"));
-        var menu = emptyRow.ContextMenu.Items.OfType<MenuItem>().Single(item => Object.Equals(item.Header, "相关文件…"));
+        var menu = emptyRow.ContextMenu.Items.OfType<MenuItem>().Single(item => Object.Equals(item.Header, "相关文件"));
         menu.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, menu));
         Check(requested.Id == "empty" && Object.ReferenceEquals(anchor, emptyRow), "An empty task has no context-menu path to add files.");
         state.Items[0] = TodoStateCopy.Copy(state.Items[0]);

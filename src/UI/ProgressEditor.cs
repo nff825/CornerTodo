@@ -15,12 +15,19 @@ namespace CornerTodo
 
         internal ProgressPicker(int percent)
         {
-            var suffix = Theme.Text("%", 14, Theme.Ink);
-            suffix.VerticalAlignment = VerticalAlignment.Center; DockPanel.SetDock(suffix, Dock.Right); Children.Add(suffix);
+            var value = new StackPanel { Orientation = Orientation.Horizontal };
             Input = new TextBox { Text = percent.ToString(CultureInfo.InvariantCulture), TextAlignment = TextAlignment.Center,
-                Width = 52, Padding = new Thickness(4), Margin = new Thickness(12, 0, 5, 0), BorderBrush = Theme.Brush("#BDD0D8") };
+                Width = 41, Padding = new Thickness(1, 3, 1, 3), Background = Brushes.Transparent,
+                Foreground = Theme.Ink, BorderThickness = new Thickness(0), FontSize = 15 };
             AutomationProperties.SetName(Input, "完成进度百分比");
-            DockPanel.SetDock(Input, Dock.Right); Children.Add(Input);
+            value.Children.Add(Input);
+            var suffix = Theme.Text("%", 14, Theme.Muted);
+            suffix.VerticalAlignment = VerticalAlignment.Center;
+            value.Children.Add(suffix);
+            var field = new Border { Background = Brushes.White, BorderBrush = Theme.Brush("#A5C1CC"), BorderThickness = new Thickness(1),
+                Padding = new Thickness(4, 1, 8, 1), Margin = new Thickness(12, 0, 0, 0), CornerRadius = new CornerRadius(5), Child = value };
+            Input.IsKeyboardFocusedChanged += delegate { field.BorderBrush = Input.IsKeyboardFocused ? Theme.Accent : Theme.Brush("#A5C1CC"); };
+            DockPanel.SetDock(field, Dock.Right); Children.Add(field);
             var slider = new Slider { Minimum = 0, Maximum = 100, Value = percent, Foreground = Theme.Brush("#108785"),
                 TickFrequency = 1, IsSnapToTickEnabled = true, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center };
             if (!SystemParameters.HighContrast) slider.Template = Theme.ProgressSlider();
@@ -62,15 +69,19 @@ namespace CornerTodo
             Width = 328; Height = 142;
             UseLayoutRounding = true;
             FontFamily = new FontFamily("Microsoft YaHei UI"); FontSize = 14;
-            Foreground = Theme.Ink; Background = Theme.Brush("#F5FAFC");
+            Foreground = Theme.Ink; AllowsTransparency = true; Background = Brushes.Transparent;
             var body = new StackPanel();
-            Content = new Border { BorderBrush = Theme.Brush("#9CBCC7"), BorderThickness = new Thickness(1),
-                Padding = new Thickness(14, 11, 14, 10), Child = body };
-            var title = Theme.Text("完成进度  ·  " + item.Text.Replace('\r', ' ').Replace('\n', ' '), 14, Theme.Ink);
+            Content = new Border { BorderBrush = Theme.Brush("#CBDDE4"), BorderThickness = new Thickness(1),
+                Background = Theme.Brush("#F5FAFC"), CornerRadius = new CornerRadius(10), Padding = new Thickness(16, 14, 16, 12), Child = body };
+            var header = new DockPanel();
+            var label = Theme.Text("完成进度", 12, Theme.Muted);
+            label.VerticalAlignment = VerticalAlignment.Center; label.Margin = new Thickness(10, 0, 0, 0);
+            DockPanel.SetDock(label, Dock.Right); header.Children.Add(label);
+            var title = Theme.Text(item.Text.Replace('\r', ' ').Replace('\n', ' '), 16, Theme.Ink);
             title.TextWrapping = TextWrapping.NoWrap; title.TextTrimming = TextTrimming.CharacterEllipsis;
             title.FontWeight = FontWeights.SemiBold; title.ToolTip = item.Text;
-            body.Children.Add(title);
-            picker = new ProgressPicker(item.Progress.Value) { Margin = new Thickness(0, 11, 0, 13) };
+            header.Children.Add(title); body.Children.Add(header);
+            picker = new ProgressPicker(item.Progress.Value) { Margin = new Thickness(0, 14, 0, 13) };
             body.Children.Add(picker);
             var footer = new DockPanel();
             var confirm = new Button { Content = "保存", Style = Theme.PrimaryButton(), IsDefault = true,
@@ -78,7 +89,7 @@ namespace CornerTodo
             var cancel = new Button { Content = "取消", Style = Theme.FlatButton(), IsCancel = true };
             DockPanel.SetDock(confirm, Dock.Right); footer.Children.Add(confirm);
             DockPanel.SetDock(cancel, Dock.Right); footer.Children.Add(cancel);
-            hint = Theme.Text("填 100% 会完成任务", 12, Theme.Muted);
+            hint = Theme.Text("保存 100% 即完成", 12, Theme.Muted);
             hint.VerticalAlignment = VerticalAlignment.Center;
             footer.Children.Add(hint); body.Children.Add(footer);
             confirm.Click += delegate { Submit(); };

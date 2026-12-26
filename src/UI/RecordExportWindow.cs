@@ -51,25 +51,31 @@ namespace CornerTodo
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Content = root;
-            root.Children.Add(Heading("导出待办记录", 23));
+            root.Children.Add(Heading("导出待办记录", 22));
 
             var fields = new StackPanel { Margin = new Thickness(0, 0, 4, 4) };
-            var scroll = new ScrollViewer { Content = fields, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            var scroll = new ScrollViewer { Content = fields, Style = Theme.PanelScrollViewer(), Foreground = Theme.Muted,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
             Grid.SetRow(scroll, 1); root.Children.Add(scroll);
-            var scope = new WrapPanel { Margin = new Thickness(0, 14, 0, 4) };
-            scope.Children.Add(Heading("导出范围", 15));
-            all = Option("全部记录", "ExportAll", "scope");
-            byDate = Option("按完成日期", "ExportByDate", "scope");
+            var scope = new WrapPanel { Margin = new Thickness(0, 12, 0, 4) };
+            var segment = Theme.SegmentedOption();
+            scope.Children.Add(Heading("导出范围", 14, 83));
+            all = Option("全部记录", "ExportAll", "scope", segment);
+            byDate = Option("按完成日期", "ExportByDate", "scope", segment);
             scope.Children.Add(all); scope.Children.Add(byDate); fields.Children.Add(scope);
 
             periodOptions = new StackPanel { Margin = new Thickness(0, 6, 0, 2) };
             var periods = new WrapPanel();
-            var segment = Theme.SegmentedOption();
-            current = Option("本季度", "ExportCurrent", "period"); current.Style = segment;
-            previous = Option("上季度", "ExportPrevious", "period"); previous.Style = segment;
-            custom = Option("自选日期", "ExportCustom", "period"); custom.Style = segment;
+            periods.Children.Add(Heading("日期范围", 14, 83));
+            current = Option("本季度", "ExportCurrent", "period", segment);
+            previous = Option("上季度", "ExportPrevious", "period", segment);
+            custom = Option("自选日期", "ExportCustom", "period", segment);
             periods.Children.Add(current); periods.Children.Add(previous); periods.Children.Add(custom);
+            range = Theme.Text("", 13, Theme.Muted); range.Margin = new Thickness(15, 4, 0, 2);
+            range.VerticalAlignment = VerticalAlignment.Center;
+            AutomationProperties.SetAutomationId(range, "ExportRange");
+            periods.Children.Add(range);
             periodOptions.Children.Add(periods);
             DateTime start, end; TaskCsvExport.Quarter(now, false, out start, out end);
             from = DateField("开始日期", "ExportFrom", start);
@@ -79,35 +85,36 @@ namespace CornerTodo
             var to = Theme.Text("至", 14, Theme.Muted);
             to.Margin = new Thickness(7, 0, 7, 0); to.VerticalAlignment = VerticalAlignment.Center;
             customDates.Children.Add(to); customDates.Children.Add(until); periodOptions.Children.Add(customDates);
-            range = Theme.Text("", 13, Theme.Muted); range.Margin = new Thickness(2, 4, 0, 2);
-            AutomationProperties.SetAutomationId(range, "ExportRange");
-            periodOptions.Children.Add(range); fields.Children.Add(periodOptions);
+            fields.Children.Add(periodOptions);
 
-            previewTitle = Heading("记录预览", 16); previewTitle.Margin = new Thickness(0, 15, 0, 7);
-            fields.Children.Add(previewTitle);
+            var previewLine = new WrapPanel { Margin = new Thickness(0, 14, 0, 9) };
+            previewTitle = Heading("记录预览", 15); previewLine.Children.Add(previewTitle);
+            count = Theme.Text("", 13, Theme.Muted);
+            count.VerticalAlignment = VerticalAlignment.Center; count.Margin = new Thickness(13, 0, 0, 0);
+            AutomationProperties.SetAutomationId(count, "ExportCount");
+            previewLine.Children.Add(count); fields.Children.Add(previewLine);
             preview = new DataGrid { IsReadOnly = true, AutoGenerateColumns = false, CanUserAddRows = false,
                 CanUserDeleteRows = false, CanUserReorderColumns = false, CanUserSortColumns = false,
                 HeadersVisibility = DataGridHeadersVisibility.Column, RowHeaderWidth = 0,
-                Background = Brushes.White, Foreground = Theme.Ink, BorderBrush = Theme.Brush("#BCCFD8"),
-                GridLinesVisibility = DataGridGridLinesVisibility.Horizontal, HorizontalGridLinesBrush = Theme.Brush("#D6E3E8"),
+                Background = Brushes.White, Foreground = Theme.Ink, BorderThickness = new Thickness(0),
+                GridLinesVisibility = DataGridGridLinesVisibility.Horizontal, HorizontalGridLinesBrush = Theme.Brush("#E2EDF0"),
                 FontSize = 13 * AppearanceSettings.Normalize(snapshot.Settings == null ? null : snapshot.Settings.Appearance).TextScale,
-                MaxHeight = 210, MinHeight = 54 };
+                MinRowHeight = 31, MaxHeight = 258, MinHeight = 54 };
             var headerStyle = new Style(typeof(DataGridColumnHeader));
-            headerStyle.Setters.Add(new Setter(Control.BackgroundProperty, Theme.Brush("#E3EDF1")));
-            headerStyle.Setters.Add(new Setter(Control.ForegroundProperty, Theme.Ink));
-            headerStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(8, 5, 8, 5)));
+            headerStyle.Setters.Add(new Setter(Control.BackgroundProperty, Theme.Brush("#EEF4F6")));
+            headerStyle.Setters.Add(new Setter(Control.ForegroundProperty, Theme.Muted));
+            headerStyle.Setters.Add(new Setter(Control.FontWeightProperty, FontWeights.SemiBold));
+            headerStyle.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(8, 7, 8, 7)));
             preview.ColumnHeaderStyle = headerStyle;
             AutomationProperties.SetName(preview, "导出记录预览");
             AutomationProperties.SetAutomationId(preview, "ExportPreview");
             AddColumn("事项", "Text", new DataGridLength(1, DataGridLengthUnitType.Star), 105);
-            AddColumn("截止日期", "Due", DataGridLength.Auto, 100);
+            AddColumn("截止时间", "Due", DataGridLength.Auto, 100);
             AddColumn("完成日期", "Completed", DataGridLength.Auto, 100);
             AddColumn("状态", "Status", DataGridLength.Auto, 65);
             fields.Children.Add(preview);
             empty = Theme.Text("", 13, Theme.Muted);
             empty.Margin = new Thickness(2, 6, 0, 0); fields.Children.Add(empty);
-            var format = Theme.Text("CSV 含计划开始时间和完成进度，可用 Excel 或 WPS 打开", 13, Theme.Muted);
-            format.Margin = new Thickness(0, 10, 0, 0); fields.Children.Add(format);
 
             message = Theme.Text("", 13, Theme.Warning);
             message.TextTrimming = TextTrimming.CharacterEllipsis; message.MaxHeight = 52;
@@ -123,9 +130,9 @@ namespace CornerTodo
             save = new Button { Content = "导出 CSV", Style = Theme.PrimaryButton(), IsDefault = true };
             AutomationProperties.SetAutomationId(save, "ExportSave");
             save.Click += delegate { Export(); }; buttons.Children.Add(cancel); buttons.Children.Add(save);
-            count = Theme.Text("", 13, Theme.Muted);
-            count.VerticalAlignment = VerticalAlignment.Center; footer.Children.Add(count);
-            AutomationProperties.SetAutomationId(count, "ExportCount");
+            var format = Theme.Text("含计划开始时间和完成进度，可用 Excel 或 WPS 打开。", 12, Theme.Muted);
+            format.Margin = new Thickness(0, 0, 8, 0); format.VerticalAlignment = VerticalAlignment.Center;
+            footer.Children.Add(format);
             Grid.SetRow(footer, 3); root.Children.Add(footer);
 
             current.IsChecked = true; all.IsChecked = true;
@@ -136,18 +143,18 @@ namespace CornerTodo
             Refresh();
         }
 
-        private static TextBlock Heading(string label, double size)
+        private static TextBlock Heading(string label, double size, double width = Double.NaN)
         {
             var result = Theme.Text(label, size, Theme.Ink);
+            result.Width = width;
             result.FontWeight = FontWeights.SemiBold; result.VerticalAlignment = VerticalAlignment.Center;
             return result;
         }
 
-        private static RadioButton Option(string label, string id, string group)
+        private static RadioButton Option(string label, string id, string group, Style segment)
         {
-            var option = new RadioButton { Content = label, GroupName = group,
-                Margin = new Thickness(group == "scope" ? 14 : 0, 2, 4, 2), VerticalAlignment = VerticalAlignment.Center };
-            if (group == "scope") option.Foreground = Theme.Ink;
+            var option = new RadioButton { Content = label, GroupName = group, Style = segment,
+                Margin = new Thickness(0, 2, 4, 2), VerticalAlignment = VerticalAlignment.Center };
             AutomationProperties.SetAutomationId(option, id);
             return option;
         }
@@ -168,7 +175,8 @@ namespace CornerTodo
         private void AddColumn(string heading, string property, DataGridLength width, double minimum)
         {
             var style = new Style(typeof(TextBlock));
-            style.Setters.Add(new Setter(FrameworkElement.MarginProperty, new Thickness(7, 4, 7, 4)));
+            style.Setters.Add(new Setter(FrameworkElement.MarginProperty, new Thickness(7, 6, 7, 6)));
+            style.Setters.Add(new Setter(FrameworkElement.ToolTipProperty, new Binding(property)));
             style.Setters.Add(new Setter(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis));
             preview.Columns.Add(new DataGridTextColumn { Header = heading, Binding = new Binding(property) { Mode = BindingMode.OneWay },
                 Width = width, MinWidth = minimum, ElementStyle = style });

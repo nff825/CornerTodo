@@ -67,6 +67,10 @@ internal static class MigrationUiTests
         Check(!FirstRunShowsOffer(folder, known), "A deliberately empty document must not trigger backup recovery.");
         var history = service.FindDailyBackups();
         var cancel = new DataImportWindow(service, service.Inspect(folder), history, true);
+        Check(Labels(cancel).Contains("0 条待办") && !Labels(cancel).Contains("暂无存档"),
+            "An existing empty document was presented as lost.");
+        Check(Labels(cancel).Any(label => label.Contains("当前 0 条待办") && label.Contains("所选的 1 条待办") && label.Contains("不会合并")),
+            "Restore warning should name both counts and explain replacement.");
         ClickOnLoad(cancel, "取消");
         Check(cancel.ShowDialog() != true && store.Load().Items.Count == 0, "Cancel does not restore history");
         var restore = new DataImportWindow(service, service.Inspect(folder), history, true);
@@ -78,7 +82,10 @@ internal static class MigrationUiTests
         Check(FirstRunShowsOffer(folder, null, "恢复历史备份"), "Local snapshots are available even with discovery disabled.");
         Check(!File.Exists(store.DataFilePath), "Closing recovery created a new empty document.");
         var missing = new DataImportWindow(service, service.Inspect(folder), service.FindDailyBackups(), true);
-        ClickOnLoad(missing, "备份并恢复");
+        Check(Labels(missing).Contains("暂无存档") && Labels(missing).Contains("待恢复") &&
+            !Labels(missing).Contains("0 条待办") && !Labels(missing).Contains("首次使用"),
+            "Missing data must not be presented as a deliberately empty document.");
+        ClickOnLoad(missing, "恢复备份");
         Check(missing.ShowDialog() == true && store.Load().Items.Single().Id == "import-ui-item", "Restore when both documents are missing");
     }
 
@@ -160,6 +167,17 @@ internal static class MigrationUiTests
             try { Buttons(dialog).Single(button => Object.Equals(button.Content, label)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); }
             finally { if (dialog.IsVisible) dialog.Close(); }
         };
+    }
+
+    private static IEnumerable<string> Labels(DependencyObject element)
+    {
+        var label = element as TextBlock;
+        if (label != null) yield return label.Text;
+        foreach (object child in LogicalTreeHelper.GetChildren(element)) {
+            var nested = child as DependencyObject;
+            if (nested != null)
+                foreach (string text in Labels(nested)) yield return text;
+        }
     }
 
     private static IEnumerable<Button> Buttons(DependencyObject element)

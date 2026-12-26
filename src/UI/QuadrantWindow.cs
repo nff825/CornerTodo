@@ -18,7 +18,7 @@ namespace CornerTodo
         private readonly Action<TodoItem, FrameworkElement> openFiles;
         private readonly Func<TodoItem, bool, bool> setCompleted;
         private readonly Func<int, bool> setUrgentHours;
-        private readonly TextBlock summary, rangeLabel, rule, status, hint;
+        private readonly TextBlock heading, summary, rangeLabel, rule, status;
         private readonly ComboBox urgentHours;
         private readonly CheckBox includeCompleted;
         private readonly Button addButton;
@@ -42,24 +42,34 @@ namespace CornerTodo
             Width = 1160; Height = 750; MinWidth = 460; MinHeight = 340;
             FontFamily = new FontFamily("Microsoft YaHei UI"); FontSize = 14;
             UseLayoutRounding = true; SnapsToDevicePixels = true;
+            EditorStyles.Apply(this);
 
             var root = new Grid { Margin = new Thickness(16, 12, 16, 12) };
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Content = root;
 
             var toolbarLayout = new Grid();
             toolbarLayout.ColumnDefinitions.Add(new ColumnDefinition());
             toolbarLayout.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var toolbar = new WrapPanel { Margin = new Thickness(0, 0, 0, 5) };
-            toolbarLayout.Children.Add(toolbar);
-            summary = Theme.Text("", 21, Theme.Ink);
-            summary.FontWeight = FontWeights.SemiBold; summary.VerticalAlignment = VerticalAlignment.Center;
-            summary.Margin = new Thickness(0, 0, 22, 7);
-            AutomationProperties.SetAutomationId(summary, "QuadrantSummary"); toolbar.Children.Add(summary);
+            var top = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
+            toolbarLayout.Children.Add(top);
+            var labels = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 16, 7) };
+            heading = Theme.Text("四象限", 22, Theme.Ink); heading.FontWeight = FontWeights.SemiBold;
+            labels.Children.Add(heading);
+            summary = Theme.Text("", 14, Theme.Muted);
+            summary.VerticalAlignment = VerticalAlignment.Center; summary.Margin = new Thickness(15, 0, 0, 0);
+            AutomationProperties.SetAutomationId(summary, "QuadrantSummary"); labels.Children.Add(summary);
+            top.Children.Add(labels);
+            var toolbar = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
+            top.Children.Add(toolbar);
+            top.SizeChanged += delegate {
+                bool narrow = top.ActualWidth < 590;
+                DockPanel.SetDock(labels, narrow ? Dock.Top : Dock.Left);
+                toolbar.HorizontalAlignment = narrow ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+            };
 
             var range = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 18, 7) };
             rangeLabel = Theme.Text("紧急范围", 14, Theme.Ink);
@@ -119,8 +129,6 @@ namespace CornerTodo
             statusScroll = new ScrollViewer { Content = status, MaxHeight = 70, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 7, 0, 0) };
             Grid.SetRow(statusScroll, 3); root.Children.Add(statusScroll);
-            hint = Theme.Text("点击圆圈完成 · 点击编辑修改事项", 11, Theme.Muted);
-            hint.Margin = new Thickness(0, 8, 0, 0); Grid.SetRow(hint, 4); root.Children.Add(hint);
             Refresh(state, now);
         }
 
@@ -141,7 +149,7 @@ namespace CornerTodo
                     urgentHours.SelectedItem = urgentHours.Items.Cast<ComboBoxItem>().Single(option => (int)option.Tag == hours);
             }
             finally { updating = false; }
-            rule.Text = "重要程度由你标记，逾期或" + RangeLabel(hours) + "内到期归为紧急；未设截止归为不紧急。";
+            rule.Text = "重要性由你标记，逾期或 " + RangeLabel(hours) + "内到期视为紧急。";
             RenderItems(hours);
         }
 
@@ -156,8 +164,8 @@ namespace CornerTodo
             var solid = value.Clone(); solid.BackgroundTransparency = 0;
             palette = new PanelPalette(solid);
             Background = palette.Background; Foreground = palette.Ink;
-            summary.Foreground = rangeLabel.Foreground = palette.Ink;
-            rule.Foreground = hint.Foreground = palette.Muted; status.Foreground = palette.Warning;
+            heading.Foreground = palette.Ink;
+            summary.Foreground = rangeLabel.Foreground = rule.Foreground = palette.Muted; status.Foreground = palette.Warning;
             includeCompleted.Foreground = palette.Ink;
             foreach (QuadrantSection section in sections) section.ApplyAppearance(palette);
         }
@@ -287,15 +295,15 @@ namespace CornerTodo
                 content.RowDefinitions.Add(new RowDefinition());
                 var heading = new Grid { Margin = new Thickness(13, 10, 13, 10) };
                 heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                heading.ColumnDefinitions.Add(new ColumnDefinition());
                 heading.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                stripe = new Border { Width = 4, Height = 23, CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 0, 11, 0) };
+                heading.ColumnDefinitions.Add(new ColumnDefinition());
+                stripe = new Border { Width = 4, Height = 18, CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 0, 11, 0) };
                 heading.Children.Add(stripe);
-                title = Theme.Text(QuadrantRules.Label(quadrant), 19, Theme.Ink); title.FontWeight = FontWeights.SemiBold;
+                title = Theme.Text(QuadrantRules.Label(quadrant), 17, Theme.Ink); title.FontWeight = FontWeights.SemiBold;
                 title.VerticalAlignment = VerticalAlignment.Center;
                 Grid.SetColumn(title, 1); heading.Children.Add(title);
                 count = Theme.Text("", 13, Theme.Muted); count.Margin = new Thickness(9, 0, 0, 0);
-                count.VerticalAlignment = VerticalAlignment.Center; count.TextAlignment = TextAlignment.Right;
+                count.VerticalAlignment = VerticalAlignment.Center;
                 AutomationProperties.SetAutomationId(count, "QuadrantCount_" + (int)quadrant);
                 Grid.SetColumn(count, 2); heading.Children.Add(count);
                 header = new Border { Child = heading, CornerRadius = new CornerRadius(8, 8, 0, 0) }; content.Children.Add(header);
@@ -311,11 +319,10 @@ namespace CornerTodo
 
             internal void ApplyAppearance(PanelPalette palette)
             {
-                Color color = quadrant == TaskQuadrant.ImportantUrgent ? palette.Warning.Color :
-                    quadrant == TaskQuadrant.ImportantNotUrgent ? palette.Accent.Color :
-                    quadrant == TaskQuadrant.NotImportantUrgent ? palette.Urgent.Color : palette.Muted.Color;
-                Surface.BorderBrush = Tint(color, 100); Surface.Background = Tint(color, 7);
-                header.Background = Tint(color, 26); stripe.Background = Tint(color, 230);
+                stripe.Background = ProgressView.QuadrantColor((int)quadrant);
+                Surface.BorderBrush = palette.Separator;
+                Surface.Background = palette.Background.Color == Color.FromRgb(244, 249, 251) ? Brushes.White : palette.Background;
+                header.Background = Tint(((SolidColorBrush)stripe.Background).Color, 21);
                 title.Foreground = palette.Ink; count.Foreground = empty.Foreground = palette.Muted;
                 scroll.Foreground = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : palette.Muted;
             }
@@ -323,7 +330,7 @@ namespace CornerTodo
             internal void UpdateCount(IList<TodoItem> items)
             {
                 int completed = items.Count(item => item.IsCompleted);
-                count.Text = (items.Count - completed).ToString(CultureInfo.InvariantCulture) +
+                count.Text = (items.Count - completed).ToString(CultureInfo.InvariantCulture) + " 项" +
                     (completed == 0 ? "" : " · 已完成 " + completed);
                 empty.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             }
@@ -336,16 +343,24 @@ namespace CornerTodo
             private readonly TextBlock title, deadline;
             private readonly Button edit;
             private readonly FileLinkEntry files;
+            private readonly Grid row;
+            private readonly StackPanel progress;
+            private readonly Border track, fill;
+            private readonly TextBlock percent;
+            private PanelPalette styled;
             private TodoItem item;
 
             internal TaskRow(Action<TodoItem> editItem, Action<TodoItem, bool> setCompleted,
                 Action<TodoItem, FrameworkElement> openFiles)
             {
-                var row = new Grid { Margin = new Thickness(0, 8, 0, 9) };
+                row = new Grid { Margin = new Thickness(0, 9, 0, 9), MinHeight = 51 };
+                row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition());
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                complete = new CheckBox { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 1, 5, 0) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                complete = new CheckBox { VerticalAlignment = VerticalAlignment.Center };
                 complete.Click += delegate {
                     TodoItem current = item;
                     bool requested = complete.IsChecked == true;
@@ -353,19 +368,37 @@ namespace CornerTodo
                     if (requested != current.IsCompleted) setCompleted(current, requested);
                 };
                 row.Children.Add(complete);
-                var text = new StackPanel { Margin = new Thickness(0, 2, 0, 0) };
+                var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                 title = Theme.Text("", 15, Theme.Ink); title.FontWeight = FontWeights.SemiBold;
                 deadline = Theme.Text("", 12, Theme.Muted); deadline.Margin = new Thickness(0, 4, 0, 0);
                 text.Children.Add(title); text.Children.Add(deadline);
                 Grid.SetColumn(text, 1); row.Children.Add(text);
-                edit = new Button { Content = "编辑", Padding = new Thickness(6, 4, 6, 4), FontSize = 12,
-                    Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Top };
+                progress = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 3, 6, 3), HorizontalAlignment = HorizontalAlignment.Left };
+                fill = new Border { Height = 4, CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Left };
+                track = new Border { Width = 61, Height = 4, CornerRadius = new CornerRadius(2), Child = fill, VerticalAlignment = VerticalAlignment.Center };
+                percent = Theme.Text("", 13, Theme.Muted); percent.Margin = new Thickness(8, 0, 0, 0);
+                percent.VerticalAlignment = VerticalAlignment.Center;
+                progress.Children.Add(track); progress.Children.Add(percent);
+                row.Children.Add(progress);
+                row.SizeChanged += delegate(object sender, SizeChangedEventArgs e) { if (e.WidthChanged) PlaceProgress(); };
+                edit = new Button { Padding = new Thickness(5), Width = 32, Height = 32, ToolTip = "编辑待办",
+                    Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
                 edit.Click += delegate { editItem(item); };
                 files = new FileLinkEntry(openFiles, "QuadrantFiles_");
-                var actions = new StackPanel { Orientation = Orientation.Horizontal };
+                var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                files.Button.VerticalAlignment = VerticalAlignment.Center;
                 actions.Children.Add(files.Button); actions.Children.Add(edit);
-                Grid.SetColumn(actions, 2); row.Children.Add(actions);
+                Grid.SetColumn(actions, 3); row.Children.Add(actions);
                 Surface = new Border { Child = row, BorderThickness = new Thickness(0, 0, 0, 1) };
+            }
+
+            private void PlaceProgress()
+            {
+                if (styled == null || progress.Visibility != Visibility.Visible) return;
+                bool stack = row.ActualWidth < 392 + (files.Button.Visibility == Visibility.Visible ? 55 : 0) + 95 * (styled.TextScale - 1);
+                Grid.SetRow(progress, stack ? 1 : 0);
+                Grid.SetColumn(progress, stack ? 1 : 2);
             }
 
             internal void Update(TodoItem item, DateTime now, PanelPalette palette, bool urgent)
@@ -380,19 +413,34 @@ namespace CornerTodo
                 AutomationProperties.SetName(complete, (item.IsCompleted ? "恢复未完成：" : "标记完成：") + item.Text);
                 AutomationProperties.SetName(edit, "编辑待办：" + item.Text);
                 complete.Style = palette.CheckStyle; complete.IsChecked = item.IsCompleted;
-                edit.Style = palette.ButtonStyle;
+                if (styled != palette) {
+                    styled = palette;
+                    edit.Style = palette.ButtonStyle;
+                    edit.Content = MenuDesign.Icon("pen", palette.Muted, 18);
+                    track.Background = palette.Separator; fill.Background = palette.Accent;
+                    percent.Foreground = palette.Muted;
+                    percent.FontSize = 13 * palette.TextScale;
+                    percent.MinWidth = 42 * palette.TextScale;
+                }
                 Surface.BorderBrush = palette.Separator;
                 bool overdue = TodoRules.IsOverdue(item, now);
                 title.Text = item.Text; title.FontSize = (overdue ? 17 : 15) * palette.TextScale;
                 title.Foreground = item.IsCompleted ? palette.Muted : palette.Ink;
                 title.TextDecorations = item.IsCompleted ? TextDecorations.Strikethrough : null;
                 deadline.Text = (item.PlannedStart.HasValue ? ProgressView.StartLabel(item, now) + " · " : "") +
-                    TodoRules.FormatAttention(item, now) + (item.IsCompleted ? " · 已完成" : "") +
-                    (item.Progress.HasValue ? " · 完成 " + item.CompletionPercent + "%" : "");
+                    TodoRules.FormatAttention(item, now) + (item.IsCompleted ? " · 已完成" : "");
                 deadline.FontSize = 12 * palette.TextScale;
                 deadline.Foreground = overdue ? palette.Warning : urgent && !item.IsCompleted ? palette.Urgent : palette.Muted;
                 complete.ToolTip = item.IsCompleted ? "恢复未完成" : "标记完成";
-                Surface.ToolTip = item.Text + "\n" + deadline.Text;
+                progress.Visibility = item.Progress.HasValue ? Visibility.Visible : Visibility.Collapsed;
+                if (item.Progress.HasValue) {
+                    percent.Text = item.CompletionPercent + "%";
+                    fill.Width = track.Width * item.CompletionPercent.Value / 100.0;
+                    AutomationProperties.SetAutomationId(percent, "QuadrantProgress_" + item.Id);
+                    AutomationProperties.SetName(percent, "完成进度 " + percent.Text);
+                    PlaceProgress();
+                }
+                Surface.ToolTip = item.Text + "\n" + deadline.Text + (item.Progress.HasValue ? " · 完成 " + percent.Text : "");
             }
         }
     }

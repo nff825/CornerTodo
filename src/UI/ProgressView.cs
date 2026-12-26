@@ -10,6 +10,12 @@ namespace CornerTodo
 {
     internal static class ProgressView
     {
+        private static readonly Brush[] QuadrantBrushes = {
+            Theme.Brush("#DB5555"), Theme.Brush("#4088D7"), Theme.Brush("#DB951D"), Theme.Brush("#239D75")
+        };
+
+        internal static Brush QuadrantColor(int index) { return QuadrantBrushes[index]; }
+
         private static FrameworkElement Track(int? percent, Brush fill, PanelPalette palette)
         {
             var grid = new Grid { Height = 4, VerticalAlignment = VerticalAlignment.Center };
@@ -23,20 +29,16 @@ namespace CornerTodo
             return grid;
         }
 
-        internal static FrameworkElement TaskProgress(TodoItem item, PanelPalette palette, TodoViewActions actions, bool both)
+        internal static FrameworkElement TaskProgress(TodoItem item, PanelPalette palette, TodoViewActions actions)
         {
             var box = new StackPanel { Tag = "completion-progress" };
             var line = new DockPanel();
-            var number = Theme.Text(item.Progress + "%", 13 * palette.TextScale, palette.Accent);
-            number.MinWidth = 56 * palette.TextScale; number.TextAlignment = TextAlignment.Center;
+            var number = Theme.Text("完成 " + item.Progress + "%", 12 * palette.TextScale, palette.Accent);
+            number.FontWeight = FontWeights.SemiBold;
+            number.MinWidth = 70 * palette.TextScale; number.TextAlignment = TextAlignment.Right;
             number.Margin = new Thickness(7, 0, 0, 0);
             number.VerticalAlignment = VerticalAlignment.Center;
             DockPanel.SetDock(number, Dock.Right); line.Children.Add(number);
-            if (both) {
-                var label = Theme.Text("完成", 11 * palette.TextScale, palette.Muted);
-                label.VerticalAlignment = VerticalAlignment.Center; label.Margin = new Thickness(0, 0, 7, 0);
-                line.Children.Add(label);
-            }
             line.Children.Add(Track(item.Progress, palette.Accent, palette));
             var change = new Button { Content = line, Style = palette.ButtonStyle, HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 Padding = new Thickness(0, 2, 0, 2), Cursor = Cursors.Hand,
@@ -80,20 +82,19 @@ namespace CornerTodo
         internal static string Overview(Panel expanded, Panel miniature, TodoState state, DateTime now, PanelPalette palette, Action open)
         {
             var summary = new Summary(state, now);
-            var colors = new[] { "#DB5555", "#4088D7", "#DB951D", "#239D75" };
             var labels = new string[4];
             for (int i = 0; i < 4; i++)
                 labels[i] = QuadrantRules.Label((TaskQuadrant)i) + " · " + summary.Counts[i] + " 项    "
-                    + (summary.Percents[i].HasValue ? summary.Percents[i] + "%" : "—");
+                    + (summary.Percents[i].HasValue ? summary.Percents[i] + "%" : "暂无");
             string tip = "已跟踪的未完成任务平均进度\n" + String.Join("\n", labels);
             if (Object.Equals(expanded.Tag, tip)) return tip;
             expanded.Tag = tip;
             expanded.Children.Clear(); miniature.Children.Clear();
             for (int i = 0; i < 4; i++) {
-                Brush color = Theme.Brush(colors[i]);
+                Brush color = QuadrantColor(i);
                 var group = new StackPanel { Margin = new Thickness(0, 0, 0, 12), ToolTip = tip };
                 var line = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
-                var number = Theme.Text(summary.Percents[i].HasValue ? summary.Percents[i] + "%" : "—", 14, palette.Ink);
+                var number = Theme.Text(summary.Percents[i].HasValue ? summary.Percents[i] + "%" : "暂无", 14, palette.Ink);
                 number.FontWeight = FontWeights.SemiBold; DockPanel.SetDock(number, Dock.Right); line.Children.Add(number);
                 line.Children.Add(new Border { Background = color, Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Margin = new Thickness(0, 0, 7, 0) });
                 line.Children.Add(Theme.Text(QuadrantRules.Label((TaskQuadrant)i) + "  ·  " + summary.Counts[i] + " 项", 13, palette.Ink));

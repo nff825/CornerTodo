@@ -53,6 +53,9 @@ internal static class QuadrantUiTests
             ExpectRows(root, 3, "desktop", "wallpaper");
             Check(Find<TextBlock>(root, "QuadrantDeadline_plan").Text == "未设截止", "An important undated task did not remain visible.");
             Check(Find<TextBlock>(root, "QuadrantDeadline_late").Text.Contains("已逾期"), "The overdue row has no textual overdue status.");
+            Check(Find<TextBlock>(root, "QuadrantProgress_report").Text == "70%" &&
+                !Find<TextBlock>(root, "QuadrantDeadline_report").Text.Contains("%"), "Manual progress should have its own indicator.");
+            Check(Find<Button>(root, "QuadrantEdit_report").Content is FrameworkElement, "The edit action should use a scalable icon.");
             Check(!Elements<Border>(root).Any(border => Object.Equals(border.Tag, "priority")), "The quadrant rows repeated priority badges.");
 
             Click(Find<Button>(root, "QuadrantAdd"));
@@ -99,11 +102,13 @@ internal static class QuadrantUiTests
             var filter = Find<CheckBox>(root, "QuadrantIncludeCompleted");
             filter.IsChecked = true;
             completion = Find<CheckBox>(root, "QuadrantComplete_report");
+            Check(Find<TextBlock>(root, "QuadrantProgress_report").Text == "100%", "A completed tracked task must display 100%.");
             Check(completion != null && completion.IsChecked == true, "The completed filter did not expose a completed task.");
             Check(Find<TextBlock>(root, "QuadrantTitle_report").TextDecorations.Any(decoration => decoration.Location == TextDecorationLocation.Strikethrough),
                 "The completed quadrant task lost its strikethrough.");
             Toggle(completion, false);
             Check(state.Items.All(item => !item.IsCompleted), "A completed quadrant task could not be restored.");
+            Check(Find<TextBlock>(root, "QuadrantProgress_report").Text == "70%", "Restoring a task did not recover its previous percentage.");
             filter.IsChecked = false;
 
             var completed = Item("completed-history", "已完成研究计划", Now.AddHours(48), true);
@@ -178,6 +183,7 @@ internal static class QuadrantUiTests
             Item("desktop", "整理桌面文件", Now.AddDays(2), false),
             Item("wallpaper", "更换桌面壁纸", null, false)
         });
+        state.Items.Single(item => item.Id == "report").Progress = 70;
         return state;
     }
 

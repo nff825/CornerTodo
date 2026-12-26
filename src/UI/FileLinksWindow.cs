@@ -15,7 +15,7 @@ namespace CornerTodo
         private readonly Func<List<string>, bool> saveLinks;
         private readonly IFileLinkService service;
         private readonly Border surface;
-        private readonly TextBlock heading, taskTitle, empty, notice, error;
+        private readonly TextBlock heading, count, taskTitle, empty, notice, error;
         private readonly StackPanel rowsPanel;
         private readonly ScrollViewer fileScroll, errorScroll;
         private readonly Button add, close;
@@ -47,11 +47,15 @@ namespace CornerTodo
                 Margin = new Thickness(4), Padding = new Thickness(0) };
             Content = surface;
 
-            var header = new StackPanel { Margin = new Thickness(0, 0, 0, 10), Background = Brushes.Transparent };
-            heading = Theme.Text("", 20, Theme.Ink); heading.FontWeight = FontWeights.SemiBold;
+            var header = new DockPanel { Margin = new Thickness(0, 0, 0, 12), Background = Brushes.Transparent };
+            heading = Theme.Text("相关文件", 21, Theme.Ink); heading.FontWeight = FontWeights.SemiBold;
             AutomationProperties.SetAutomationId(heading, "FileLinksHeading"); header.Children.Add(heading);
-            taskTitle = Theme.Text("", 12, Theme.Muted); taskTitle.Margin = new Thickness(0, 5, 0, 0);
-            taskTitle.MaxHeight = 40; taskTitle.TextTrimming = TextTrimming.CharacterEllipsis;
+            count = Theme.Text("", 13, Theme.Muted); count.Margin = new Thickness(9, 0, 12, 0);
+            count.VerticalAlignment = VerticalAlignment.Center;
+            AutomationProperties.SetAutomationId(count, "FileLinksCount"); header.Children.Add(count);
+            taskTitle = Theme.Text("", 13, Theme.Muted); taskTitle.VerticalAlignment = VerticalAlignment.Center;
+            taskTitle.TextAlignment = TextAlignment.Right; taskTitle.TextWrapping = TextWrapping.NoWrap;
+            taskTitle.TextTrimming = TextTrimming.CharacterEllipsis;
             AutomationProperties.SetAutomationId(taskTitle, "FileLinksTaskTitle"); header.Children.Add(taskTitle);
             header.MouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs args) {
                 if (args.LeftButton == MouseButtonState.Pressed) DragMove();
@@ -75,21 +79,17 @@ namespace CornerTodo
                 Visibility = Visibility.Collapsed, Focusable = false };
             Grid.SetRow(errorScroll, 2); root.Children.Add(errorScroll);
 
-            var footer = new Grid { Margin = new Thickness(0, 12, 0, 0) };
-            footer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            footer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            footer.ColumnDefinitions.Add(new ColumnDefinition()); footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            add = new Button { Content = "+ 关联本地文件…", HorizontalAlignment = HorizontalAlignment.Left,
-                Padding = new Thickness(11, 7, 11, 7), MinHeight = 34 };
-            AutomationProperties.SetAutomationId(add, "FileLinksAdd"); AutomationProperties.SetName(add, "关联本地文件");
-            add.Click += delegate { AddFiles(); }; footer.Children.Add(add);
+            var footer = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
             close = new Button { Content = "关闭", IsCancel = true, Padding = new Thickness(12, 7, 12, 7),
                 Margin = new Thickness(8, 0, 0, 0), MinHeight = 34 };
             AutomationProperties.SetAutomationId(close, "FileLinksClose"); AutomationProperties.SetName(close, "关闭相关文件");
-            close.Click += delegate { Close(); }; Grid.SetColumn(close, 1); footer.Children.Add(close);
-            notice = Theme.Text("仅保存文件位置，原文件仍保留在原处。", 11, Theme.Muted);
-            notice.Margin = new Thickness(0, 8, 0, 0);
-            Grid.SetRow(notice, 1); Grid.SetColumnSpan(notice, 2); footer.Children.Add(notice);
+            close.Click += delegate { Close(); }; DockPanel.SetDock(close, Dock.Right); footer.Children.Add(close);
+            add = new Button { Content = "关联文件", Padding = new Thickness(11, 7, 11, 7), MinHeight = 34 };
+            AutomationProperties.SetAutomationId(add, "FileLinksAdd"); AutomationProperties.SetName(add, "关联本地文件");
+            add.Click += delegate { AddFiles(); }; DockPanel.SetDock(add, Dock.Right); footer.Children.Add(add);
+            notice = Theme.Text("仅保存路径，原文件留在原处", 12, Theme.Muted);
+            notice.VerticalAlignment = VerticalAlignment.Center; notice.Margin = new Thickness(0, 0, 8, 0);
+            footer.Children.Add(notice);
             Grid.SetRow(footer, 3); root.Children.Add(footer);
             Refresh(item);
         }
@@ -102,7 +102,7 @@ namespace CornerTodo
             AppearanceSettings current = AppearanceSettings.Normalize(appearance ?? this.appearance);
             if (this.appearance == null || !this.appearance.Matches(current)) ApplyAppearance(current);
             links = FileLinkRules.Normalize(item.FileLinks);
-            taskTitle.Text = item.Text; taskTitle.ToolTip = item.Text;
+            taskTitle.Text = item.Text.Replace('\r', ' ').Replace('\n', ' '); taskTitle.ToolTip = item.Text;
             RenderRows();
         }
 
@@ -113,16 +113,17 @@ namespace CornerTodo
             palette = new PanelPalette(readable);
             surface.Background = palette.Background; surface.BorderBrush = palette.ToolbarBorder;
             Foreground = heading.Foreground = palette.Ink;
-            taskTitle.Foreground = empty.Foreground = notice.Foreground = palette.Muted;
+            count.Foreground = taskTitle.Foreground = empty.Foreground = notice.Foreground = palette.Muted;
             error.Foreground = palette.Warning;
             empty.FontSize = 14 * palette.TextScale;
             fileScroll.Foreground = SystemParameters.HighContrast ? SystemColors.WindowTextBrush : palette.Muted;
-            add.Style = palette.ActionButtonStyle; close.Style = palette.ButtonStyle;
+            add.Style = Theme.PrimaryButton(); close.Style = palette.ActionButtonStyle;
         }
 
         private void RenderRows()
         {
-            heading.Text = "相关文件 " + links.Count;
+            count.Text = links.Count + " 个";
+            AutomationProperties.SetName(heading, "相关文件 " + links.Count + " 个");
             empty.Visibility = links.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             var retained = new HashSet<string>(links, StringComparer.Ordinal);
             foreach (string path in rows.Keys.Where(path => !retained.Contains(path)).ToArray()) {
@@ -250,20 +251,41 @@ namespace CornerTodo
                 name.TextWrapping = TextWrapping.NoWrap; name.TextTrimming = TextTrimming.CharacterEllipsis;
                 directory = Theme.Text(DirectoryName(path), 11, Theme.Muted); directory.Margin = new Thickness(0, 4, 0, 0);
                 directory.TextWrapping = TextWrapping.NoWrap; directory.TextTrimming = TextTrimming.CharacterEllipsis;
-                text.Children.Add(name); text.Children.Add(directory); grid.Children.Add(text);
+                text.Children.Add(name); text.Children.Add(directory);
+                var labeled = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+                labeled.Children.Add(TypeBadge(FileName(path))); labeled.Children.Add(text);
+                grid.Children.Add(labeled);
                 open = new Button { Content = "打开", Padding = new Thickness(10, 6, 10, 6), VerticalAlignment = VerticalAlignment.Center };
                 open.Click += delegate { openFile(path); }; Grid.SetColumn(open, 1); grid.Children.Add(open);
-                more = new Button { Content = "⋯", FontSize = 19, MinWidth = 32, Padding = new Thickness(5, 1, 5, 4),
+                more = new Button { MinWidth = 32, MinHeight = 32, ToolTip = "文件操作", Padding = new Thickness(5),
                     Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
                 var menu = new ContextMenu { PlacementTarget = more, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
-                locate = new MenuItem { Header = "打开所在文件夹" }; locate.Click += delegate { locateFile(path); };
-                relink = new MenuItem { Header = "重新关联文件…" }; relink.Click += delegate { relinkFile(path, false); };
-                relinkFolder = new MenuItem { Header = "重新关联文件夹…" }; relinkFolder.Click += delegate { relinkFile(path, true); };
-                remove = new MenuItem { Header = "移除关联" }; remove.Click += delegate { removeFile(path); };
-                menu.Items.Add(locate); menu.Items.Add(relink); menu.Items.Add(relinkFolder); menu.Items.Add(new Separator()); menu.Items.Add(remove);
-                more.ContextMenu = menu; more.Click += delegate { menu.IsOpen = true; };
+                locate = new MenuItem { Header = "打开所在文件夹", Icon = MenuDesign.Icon("files", Theme.Muted) }; locate.Click += delegate { locateFile(path); };
+                relink = new MenuItem { Header = "重新关联文件" }; relink.Click += delegate { relinkFile(path, false); };
+                relinkFolder = new MenuItem { Header = "重新关联文件夹" }; relinkFolder.Click += delegate { relinkFile(path, true); };
+                remove = new MenuItem { Header = "移除关联", InputGestureText = "保留原文件", ToolTip = "只移除路径，保留原文件" }; remove.Click += delegate { removeFile(path); };
+                menu.Items.Add(locate); menu.Items.Add(new Separator()); menu.Items.Add(relink); menu.Items.Add(relinkFolder); menu.Items.Add(new Separator()); menu.Items.Add(remove);
+                more.ContextMenu = menu; MenuDesign.Apply(menu); more.Click += delegate { menu.IsOpen = true; };
                 Grid.SetColumn(more, 2); grid.Children.Add(more);
                 Surface = new Border { Child = grid, BorderThickness = new Thickness(0, 0, 0, 1) };
+            }
+
+            private static Border TypeBadge(string name)
+            {
+                // Avoid stat calls on arbitrary offline, network or foreign paths.
+                int dot = name.LastIndexOf('.');
+                string type = dot > 0 && name.Length - dot >= 2 && name.Length - dot <= 5
+                    ? name.Substring(dot + 1).ToUpperInvariant() : "";
+                string ink = "#315D75", background = "#DCECF5";
+                if (type == "PPT" || type == "PPTX") { ink = "#994F24"; background = "#FCEBE1"; }
+                if (type == "XLS" || type == "XLSX" || type == "CSV") { ink = "#25704F"; background = "#DAF1E5"; }
+                if (type == "PDF") { ink = "#AF463C"; background = "#FBE6E2"; }
+                var label = Theme.Text(String.IsNullOrEmpty(type) ? "路径" : type, 10.5, Theme.Brush(ink));
+                label.FontWeight = FontWeights.SemiBold;
+                label.TextWrapping = TextWrapping.NoWrap;
+                return new Border { Width = 39, Height = 38, Background = Theme.Brush(background), CornerRadius = new CornerRadius(6),
+                    Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center, Padding = new Thickness(3),
+                    Child = new Viewbox { Child = label, StretchDirection = System.Windows.Controls.StretchDirection.DownOnly } };
             }
 
             internal void Update(int index, PanelPalette palette)
@@ -271,7 +293,11 @@ namespace CornerTodo
                 Surface.BorderBrush = palette.Separator;
                 name.Foreground = palette.Ink; name.FontSize = 15 * palette.TextScale;
                 directory.Foreground = palette.Muted; directory.FontSize = 11 * palette.TextScale;
-                open.Style = palette.ActionButtonStyle; more.Style = palette.ButtonStyle;
+                open.Style = more.Style = palette.ButtonStyle;
+                open.Foreground = palette.Accent;
+                if (more.Content == null || more.Foreground != palette.Muted) {
+                    more.Foreground = palette.Muted; more.Content = MenuDesign.Icon("more", palette.Muted, 20);
+                }
                 string suffix = index.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 AutomationProperties.SetAutomationId(Surface, "FileLinkRow_" + suffix);
                 AutomationProperties.SetAutomationId(name, "FileLinkName_" + suffix);

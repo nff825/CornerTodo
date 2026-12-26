@@ -22,7 +22,7 @@ namespace CornerTodo
             this.preview = preview;
             Tag = "login-startup";
             Header = "开机自启";
-            Items.Add(new MenuItem { Header = details, Focusable = false, IsHitTestVisible = false, StaysOpenOnClick = true });
+            Items.Add(new MenuItem { Header = details, Tag = "startup-details", Focusable = false, IsHitTestVisible = false, StaysOpenOnClick = true });
             Items.Add(divider);
             Items.Add(enable);
             Items.Add(disable);
@@ -36,7 +36,7 @@ namespace CornerTodo
             enable.Visibility = disable.Visibility = divider.Visibility = Visibility.Collapsed;
             details.Children.Clear();
             if (preview) {
-                Header = "开机自启 · 示例模式";
+                InputGestureText = "示例模式";
                 IsEnabled = false;
                 return;
             }
@@ -45,15 +45,16 @@ namespace CornerTodo
                 IsEnabled = true;
                 ToolTip = "显示此账号登记的登录启动位置。系统级启用状态可在 Windows 启动应用中查看。";
                 string status = Describe(registration, showDetails);
-                Header = "开机自启 · " + status;
+                InputGestureText = status == "已登记当前程序" ? "已登记" : status;
+                System.Windows.Automation.AutomationProperties.SetName(this, "开机自启，" + status);
                 if (showDetails) {
                     details.MaxWidth = Math.Max(100, Math.Min(390, SystemParameters.WorkArea.Width - 120));
                     var heading = Theme.Text(status, 16, registration.MatchesCurrent ? Theme.Accent : Theme.Ink);
                     heading.FontWeight = FontWeights.SemiBold;
                     details.Children.Add(heading);
-                    if (registration.IsManaged)
+                    if (registration.IsManaged && !registration.MatchesCurrent)
                         AddLocation("登录时启动", registration.TargetPath, registration.RegisteredDataDirectory);
-                    AddLocation("当前打开", registration.CurrentTargetPath, registration.CurrentDataDirectory);
+                    AddLocation(registration.MatchesCurrent ? "登录时启动当前程序" : "当前打开", registration.CurrentTargetPath, registration.CurrentDataDirectory);
                     if (registration.Exists && !registration.IsManaged)
                         details.Children.Add(Theme.Text("启动文件夹中的同名项目由其他程序管理或已损坏。", 12, Theme.Muted));
                 }
@@ -66,7 +67,8 @@ namespace CornerTodo
                 if (registration.IsManaged) disable.Visibility = Visibility.Visible;
             }
             catch (Exception ex) {
-                Header = "开机自启 · 无法检查";
+                InputGestureText = "无法检查";
+                System.Windows.Automation.AutomationProperties.SetName(this, "开机自启，无法检查");
                 IsEnabled = false;
                 ToolTip = "无法检查开机自启：" + ex.Message;
             }

@@ -140,7 +140,7 @@ namespace CornerTodo
             panel.UpdateCollapsed(state, DateTime.Now);
             UpdateExpansion(true, true); refreshTimer.Start(); desktopAttachment.Start();
             if (store.RecoveryRequired) {
-                ShowStatus("待办数据暂时无法读取，已暂停保存。请从“⋯ → 导入旧数据”恢复。");
+                ShowStatus("待办数据暂时无法读取，已暂停保存。请从“⋯ → 数据与备份 → 导入旧数据”恢复。");
             }
             else if (!String.IsNullOrEmpty(store.LoadWarning)) {
                 ShowStatus("已恢复数据，请查看提示。");
@@ -284,110 +284,6 @@ namespace CornerTodo
             // rectangle or edge capsule, when changing the display layer.
             UpdateExpansion(true, true);
             return true;
-        }
-
-        private MenuItem ProgressMenu()
-        {
-            var menu = new MenuItem { Header = "进度显示" };
-            string[] labels = { "自动（优先显示完成进度）", "仅显示时间进度", "仅显示完成进度", "同时显示两种进度", "隐藏清单进度条" };
-            foreach (ProgressDisplay mode in Enum.GetValues(typeof(ProgressDisplay))) {
-                var option = new MenuItem { Header = labels[(int)mode], IsCheckable = true, Tag = mode };
-                option.Click += delegate {
-                    Execute(delegate { session.SetProgressDisplay(mode, state.Settings.QuadrantOverview); }, "进度显示方式未保存。", true);
-                };
-                menu.Items.Add(option);
-            }
-            menu.Items.Add(new Separator());
-            var summary = new MenuItem { Header = "收起时显示四象限进度", IsCheckable = true,
-                ToolTip = "面板收起和贴边时，按象限显示已跟踪的未完成任务平均进度。" };
-            summary.Click += delegate {
-                if (Execute(delegate { session.SetProgressDisplay(state.Settings.ProgressMode, !state.Settings.QuadrantOverview); },
-                    "四象限进度设置未保存。", true)) UpdateExpansion(true, true);
-            };
-            menu.Items.Add(summary);
-            menu.SubmenuOpened += delegate {
-                foreach (var child in menu.Items.OfType<MenuItem>())
-                    child.IsChecked = child == summary ? state.Settings.QuadrantOverview : Object.Equals(child.Tag, state.Settings.ProgressMode);
-            };
-            return menu;
-        }
-
-        private ContextMenu BuildMenu()
-        {
-            var menu = new ContextMenu();
-            var loginStartup = new StartupMenu(startupManager, preview, delegate(bool enabled) { TrySetStartup(enabled); });
-            menu.Opened += delegate {
-                foreach (var menuItem in menu.Items.OfType<MenuItem>()) {
-                    if (Object.Equals(menuItem.Tag, "auto-expand")) menuItem.IsChecked = state.Settings.EffectiveAutoExpand;
-                    if (Object.Equals(menuItem.Tag, "edge-auto-hide")) menuItem.IsChecked = state.Settings.EdgeAutoHide;
-                    if (Object.Equals(menuItem.Tag, "completed-toggle")) menuItem.Header = state.Settings.CompletedCollapsed ? "展开已完成" : "收起已完成";
-                }
-                loginStartup.Refresh(false);
-            };
-            var create = new MenuItem { Header = "添加待办" }; create.Click += delegate { Edit(null); }; menu.Items.Add(create);
-            var calendar = new MenuItem { Header = "截止日历…", Tag = "deadline-calendar" };
-            calendar.Click += delegate { OpenDeadlineCalendar(); }; menu.Items.Add(calendar);
-            var quadrants = new MenuItem { Header = "四象限…", Tag = "quadrant-view" };
-            quadrants.Click += delegate { OpenQuadrants(); }; menu.Items.Add(quadrants);
-            var export = new MenuItem { Header = "导出待办记录…", Tag = "export-records" };
-            export.Click += delegate { OpenRecordExport(); }; menu.Items.Add(export);
-            var import = new MenuItem { Header = "导入旧数据…", Tag = "import-existing-data", IsEnabled = !preview };
-            import.Click += delegate { OpenDataImport(false); }; menu.Items.Add(import);
-            var history = new MenuItem { Header = "恢复历史备份…", Tag = "restore-daily-backup", IsEnabled = !preview };
-            history.Click += delegate { OpenDataImport(false, true); }; menu.Items.Add(history);
-            var recurring = new MenuItem { Header = "管理重复任务…", Tag = "recurring-management" };
-            recurring.Click += delegate { ManageRecurringTasks(); }; menu.Items.Add(recurring);
-            var catchUp = new MenuItem { Header = "处理遗漏周期…", Tag = "recurring-catch-up" };
-            catchUp.Click += delegate { ResolveMissedRecurrences(false); }; menu.Items.Add(catchUp);
-            var showCompleted = new MenuItem { Header = state.Settings.CompletedCollapsed ? "展开已完成" : "收起已完成", Tag = "completed-toggle" };
-            showCompleted.Click += delegate {
-                Execute(delegate { session.SetCompletedCollapsed(!state.Settings.CompletedCollapsed); }, "保存失败，修改尚未保存。", true);
-            }; menu.Items.Add(showCompleted);
-            menu.Items.Add(new Separator());
-            var appearance = new MenuItem { Header = "外观设置…" }; appearance.Click += delegate { EditAppearance(); }; menu.Items.Add(appearance);
-            menu.Items.Add(ProgressMenu());
-            var readable = new MenuItem { Header = "恢复清晰浅色" };
-            readable.Click += delegate {
-                AppearanceSettings current = AppearanceSettings.Normalize(state.Settings.Appearance);
-                TrySaveAppearance(current.WithColorsFrom(AppearanceSettings.CreateLight()));
-            }; menu.Items.Add(readable);
-            menu.Items.Add(new Separator());
-            var display = new MenuItem { Header = "显示方式", Tag = "display-mode" };
-            var desktopMode = new MenuItem { Header = "仅在桌面显示（默认）", IsCheckable = true,
-                IsChecked = !state.Settings.AlwaysOnTop, Tag = "display-desktop" };
-            var floatingMode = new MenuItem { Header = "悬浮在其他窗口上方", IsCheckable = true,
-                IsChecked = state.Settings.AlwaysOnTop, Tag = "display-floating" };
-            Action refreshDisplay = delegate {
-                desktopMode.IsChecked = !state.Settings.AlwaysOnTop;
-                floatingMode.IsChecked = state.Settings.AlwaysOnTop;
-            };
-            desktopMode.Click += delegate { TrySetAlwaysOnTop(false); refreshDisplay(); };
-            floatingMode.Click += delegate { TrySetAlwaysOnTop(true); refreshDisplay(); };
-            display.SubmenuOpened += delegate { refreshDisplay(); };
-            menu.Opened += delegate { refreshDisplay(); };
-            display.Items.Add(desktopMode); display.Items.Add(floatingMode); menu.Items.Add(display);
-            var automatic = new MenuItem { Header = "随截止时间扩大", IsCheckable = true, IsChecked = state.Settings.EffectiveAutoExpand, Tag = "auto-expand",
-                ToolTip = "桌面与悬浮模式分别保存。悬浮模式默认关闭，使用常态尺寸。" };
-            automatic.Click += delegate {
-                if (Execute(delegate { session.SetAutoExpand(automatic.IsChecked); }, "保存失败，修改尚未保存。", true))
-                    UpdateExpansion(true, true);
-                automatic.IsChecked = state.Settings.EffectiveAutoExpand;
-            };
-            menu.Items.Add(automatic);
-            var edgeAutoHide = new MenuItem { Header = "贴边自动收起", IsCheckable = true,
-                IsChecked = state.Settings.EdgeAutoHide, Tag = "edge-auto-hide",
-                ToolTip = "默认关闭。开启后拖至主屏右侧贴边；鼠标离开后收起，点击胶囊展开。" };
-            edgeAutoHide.Click += delegate {
-                if (!TrySetEdgeAutoHide(edgeAutoHide.IsChecked)) edgeAutoHide.IsChecked = state.Settings.EdgeAutoHide;
-            };
-            menu.Items.Add(edgeAutoHide);
-            menu.Items.Add(loginStartup);
-            var reset = new MenuItem { Header = "恢复右上角位置" }; reset.Click += delegate { ResetPosition(); }; menu.Items.Add(reset);
-            var help = new MenuItem { Header = "使用说明" }; help.Click += delegate {
-                ShowModal("点击圆圈切换完成状态；双击事项或右键编辑。\n有备注的事项显示备注图标，点击即可查看或修改。\n具体时刻可分别点选小时和分钟，也支持键盘输入，使用24小时制。\n时间条到期满格。开启「跟踪完成进度」后可点完成条或百分比，输入数字或拖动滑块。回车保存，Esc 取消。\n「进度显示」可切换进度条或开启收起时的四象限进度。\n优先级可选高、中、低；列表顶部可切换截止时间优先或优先级优先。\n显示方式默认仅在桌面，可从菜单自行开启悬浮在其他窗口上方。\n桌面与悬浮分别保存‘随截止时间扩大’设置，悬浮默认以常态尺寸显示。\n拖动面板空白处移动，拖动下方两角调整大小。自动扩大时仅调整本轮大小，关闭「随截止时间扩大」后可调整常态大小。\n贴边自动收起默认关闭：开启后拖至主屏右侧，鼠标离开后收起。\n点击胶囊展开；编辑或菜单打开时不收起；拖离边缘可取消贴边。\n胶囊沿用当前显示方式；收起期间到期不会自动弹出。\n可通过‘恢复右上角位置’或再次双击程序找回，保持已选显示方式。\n紧急事项：距截止不超过6小时；开启自动扩大时，逾期默认放大至上限，可手动缩小。\n自动扩展以右上角为锚点，最大占桌面宽度的一半、高度约72%。\n仅日期的事项到当天结束后才逾期。\n开机自启默认关闭，可在菜单自行开启，仅当前账号登录后启动。\n退出仅关闭本次运行；移动程序后请更新自启位置。\n\n数据自动保存在：\n" + store.DataFilePath, "桌面待办", MessageBoxButton.OK, MessageBoxImage.Information, MessageBoxResult.OK);
-            }; menu.Items.Add(help);
-            menu.Items.Add(new Separator()); var quit = new MenuItem { Header = "退出待办" }; quit.Click += delegate { applicationInteraction.RequestExit(); }; menu.Items.Add(quit);
-            TrackMenu(menu); return menu;
         }
 
         internal bool TrySetStartup(bool enabled)
@@ -740,7 +636,10 @@ namespace CornerTodo
 
         private bool StopRecurringRule(string id)
         {
-            if (ShowModal("停止这条规则的后续重复？\n\n尚未生成的遗漏周期也不再补建；已生成事项与完成历史都会保留，不会删除本次事项。", "停止后续重复", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) {
+            var rule = state.RecurringRules.FirstOrDefault(r => r.Id == id);
+            if (rule == null) return false;
+            if (!RunPanelDialog(new DecisionDialog("停止后续重复？", rule.Text,
+                "停止后不再生成新一期，也无法补建遗漏。已生成的事项和完成记录都会保留。", "停止重复"), false)) {
                 ShowStatus("已取消停止后续重复，规则保持原样。"); return false;
             }
             bool saved = Execute(delegate { session.StopRecurringRule(id); }, "后续重复尚未停止。", true);
@@ -764,7 +663,7 @@ namespace CornerTodo
             if (generated > 0) { Render(); ShowStatus("已按计划生成 " + generated + " 项重复事项。"); }
             RecurrenceSummary summary = session.GetRecurrenceSummary();
             if (summary.MissedCount > 0) {
-                ShowStatus("有 " + summary.MissedCount + " 期重复计划待处理，可从“⋯ → 处理遗漏周期”选择补建或跳过。");
+                ShowStatus("有 " + summary.MissedCount + " 期重复计划待处理，可从“⋯ → 重复任务 → 处理遗漏周期”选择补建或跳过。");
                 if (offerMissed && !InteractionBlocked && !missedRecurrencesOffered) { missedRecurrencesOffered = true; ResolveMissedRecurrences(false); }
             }
             return generated;
@@ -848,7 +747,11 @@ namespace CornerTodo
         private void Delete(TodoItem item)
         {
             string description = item.Text.Length > 100 ? item.Text.Substring(0, 100) + "…" : item.Text;
-            if (ShowModal((String.IsNullOrEmpty(item.RecurringRuleId) ? "删除这条待办？" : "删除本次事项？后续重复规则继续保留，本期不会再次生成。") + "\n\n" + description, "确认删除", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+            bool repeated = !String.IsNullOrEmpty(item.RecurringRuleId);
+            var dialog = new DecisionDialog(repeated ? "仅删除本次待办？" : "删除这条待办？", description,
+                repeated ? "本期不会再次生成，后续规则保留。" : "删除后无法直接撤销，关联的原文件会保留。",
+                repeated ? "删除本次" : "删除待办");
+            if (!RunPanelDialog(dialog, false)) return;
             Execute(delegate { session.Delete(item.Id); }, "保存失败，修改尚未保存。", true);
         }
 
@@ -927,6 +830,7 @@ namespace CornerTodo
 
         private void TrackMenu(ContextMenu menu)
         {
+            MenuDesign.Apply(menu);
             menu.Opened += delegate { menuOpen = true; interaction.StopAnimation(); RevealFromEdge(); if (reminders != null) reminders.Refresh(); };
             menu.Closed += delegate { menuOpen = false; ResumeAttention(); };
         }

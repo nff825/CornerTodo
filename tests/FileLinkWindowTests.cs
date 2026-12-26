@@ -53,11 +53,17 @@ internal static class FileLinkWindowTests
     private static void Presentation()
     {
         using (var fixture = new Fixture()) {
-            Check(Find<TextBlock>(fixture.Window, "FileLinksHeading").Text == "相关文件 0", "Empty count is wrong.");
+            Check(Find<TextBlock>(fixture.Window, "FileLinksCount").Text == "0 个", "Empty count is wrong.");
             Check(Find<TextBlock>(fixture.Window, "FileLinksEmpty").Visibility == Visibility.Visible, "Empty list lacks its state.");
             Check(fixture.Service.Calls == 0 && fixture.SaveCalls == 0, "Construction accessed files or saved metadata.");
             fixture.Item.FileLinks = new List<string> { First, Foreign, @"\\server\share\协作计划.pdf" };
             fixture.Window.Refresh(fixture.Item);
+            Check(Find<TextBlock>(fixture.Window, "FileLinksHeading").Text == "相关文件" &&
+                Find<TextBlock>(fixture.Window, "FileLinksCount").Text == "3 个", "File count should sit next to the heading.");
+            Check(AutomationProperties.GetName(Find<Button>(fixture.Window, "FileLinkMore_0")).Contains("实验报告.docx"),
+                "The file action icon needs to announce its file name.");
+            Check(Menu(fixture.Window, "FileLinkRemove_0", 0).InputGestureText == "保留原文件",
+                "Removing the link must state that the original file is kept.");
             Check(Find<TextBlock>(fixture.Window, "FileLinkName_0").Text == "实验报告.docx", "Windows basename is wrong.");
             Check(Find<TextBlock>(fixture.Window, "FileLinkName_1").Text == "论文草稿.pdf", "A POSIX location appeared as an entire file name.");
             Check(Find<TextBlock>(fixture.Window, "FileLinkName_2").Text == "协作计划.pdf", "UNC basename is wrong.");
@@ -127,7 +133,7 @@ internal static class FileLinkWindowTests
             fixture.Save = delegate { return true; }; Click(Find<Button>(fixture.Window, "FileLinksAdd"));
             Check(fixture.Window.CurrentLinks.SequenceEqual(new[] { First, Second }) && fixture.SaveCalls == 3,
                 "A rejected association could not be retried.");
-            Check(Find<TextBlock>(fixture.Window, "FileLinksHeading").Text == "相关文件 2", "Successful retry did not update the count.");
+            Check(Find<TextBlock>(fixture.Window, "FileLinksCount").Text == "2 个", "Successful retry did not update the count.");
         }
     }
 
@@ -166,7 +172,7 @@ internal static class FileLinkWindowTests
             Menu(fixture.Window, "FileLinkRemove_0", 0).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Check(fixture.Window.CurrentLinks.Count == 0 && fixture.Saved.Count == 0 && fixture.Item.FileLinks.Count == 1,
                 "Removal did not submit only an empty metadata list.");
-            Check(fixture.Service.Calls == 0 && Find<TextBlock>(fixture.Window, "FileLinksHeading").Text == "相关文件 0", "Removal touched a file service or retained its count.");
+            Check(fixture.Service.Calls == 0 && Find<TextBlock>(fixture.Window, "FileLinksCount").Text == "0 个", "Removal touched a file service or retained its count.");
         }
     }
 

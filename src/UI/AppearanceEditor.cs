@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Markup;
@@ -22,7 +23,7 @@ namespace CornerTodo
         private static readonly Brush EditorBackground = ColorBrush("#F4F9FB");
         private static readonly Brush Ink = ColorBrush("#193C50");
         private static readonly Brush Muted = ColorBrush("#537486");
-        private static readonly Brush Accent = ColorBrush("#0F809B");
+        private static readonly Brush Accent = ColorBrush("#147E87");
         private static readonly Brush Outline = ColorBrush("#BDD0D8");
         private static readonly Brush ErrorColor = ColorBrush("#A1463C");
         private readonly Action<AppearanceSettings> preview;
@@ -46,6 +47,7 @@ namespace CornerTodo
             Func<AppearanceSettings, bool> save)
         {
             if (save == null) throw new ArgumentNullException("save");
+            EditorStyles.Apply(this);
             this.preview = preview;
             this.save = save;
             current = AppearanceSettings.Normalize(initial);
@@ -63,7 +65,7 @@ namespace CornerTodo
             SnapsToDevicePixels = true;
             Rect workArea = SystemParameters.WorkArea;
             Width = Math.Min(600, Math.Max(280, workArea.Width - 32));
-            Height = Math.Min(680, Math.Max(280, workArea.Height - 40));
+            Height = Math.Min(638, Math.Max(280, workArea.Height - 40));
             MinWidth = Math.Min(440, Width);
             MinHeight = Math.Min(340, Height);
             MaxHeight = Math.Max(MinHeight, workArea.Height - 16);
@@ -73,131 +75,76 @@ namespace CornerTodo
             layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             Content = layout;
-            StackPanel heading = new StackPanel { Margin = new Thickness(0, 0, 0, 20) };
-            TextBlock title = Text("外观设置", 28, Ink);
-            title.FontWeight = FontWeights.Bold;
-            heading.Children.Add(title);
-            heading.Children.Add(Text("修改即时预览，保存后记住", 13, Muted));
-            layout.Children.Add(heading);
-
-            StackPanel body = new StackPanel { Margin = new Thickness(0, 0, 3, 0) };
-            ScrollViewer scroll = new ScrollViewer { Content = body,
+            var heading = TitleRow("外观设置", 23, "即时预览，保存后记住");
+            heading.Margin = new Thickness(0, 0, 0, 16); layout.Children.Add(heading);
+            var body = new StackPanel { Margin = new Thickness(0, 0, 3, 0) };
+            var scroll = new ScrollViewer { Content = body, Style = Theme.PanelScrollViewer(), Foreground = Muted,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                PanningMode = PanningMode.VerticalOnly };
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, PanningMode = PanningMode.VerticalOnly };
             AutomationProperties.SetName(scroll, "外观设置内容");
             Grid.SetRow(scroll, 1); layout.Children.Add(scroll);
-            TextBlock presetHeading = Text("外观预设", 14, Ink);
-            presetHeading.FontWeight = FontWeights.SemiBold;
-            presetHeading.Margin = new Thickness(0, 0, 0, 9);
+            var presetHeading = Text("外观预设", 15, Ink);
+            presetHeading.FontWeight = FontWeights.SemiBold; presetHeading.Margin = new Thickness(0, 0, 0, 9);
             body.Children.Add(presetHeading);
-            Grid presetGrid = new Grid();
-            for (int i = 0; i < 3; i++) presetGrid.ColumnDefinitions.Add(new ColumnDefinition());
-            AddPreset(presetGrid, 0, "light", "清晰浅色");
-            AddPreset(presetGrid, 1, "dark", "清晰深色");
-            AddPreset(presetGrid, 2, "original", "原版通透");
-            body.Children.Add(presetGrid);
+            var presetsRow = new UniformGrid { Columns = 3 };
+            AddPreset(presetsRow, 0, "light", "清晰浅色", AppearanceSettings.CreateLight());
+            AddPreset(presetsRow, 1, "dark", "清晰深色", AppearanceSettings.CreateDark());
+            AddPreset(presetsRow, 2, "original", "原版通透", AppearanceSettings.CreateOriginal());
+            body.Children.Add(presetsRow);
+            body.Children.Add(Rule());
 
-            var headerOptions = new WrapPanel { Margin = new Thickness(0, 13, 0, 0) };
-            showPanelTitle = AddHeaderToggle(headerOptions, "显示「待办清单」标题");
-            showTodayDate = AddHeaderToggle(headerOptions, "显示今天日期与星期");
-            body.Children.Add(headerOptions);
-            var summaryOptions = new WrapPanel { Margin = new Thickness(0, 5, 0, 0) };
-            var summaryLabel = Text("紧急统计", 13, Ink);
-            summaryLabel.Margin = new Thickness(0, 3, 13, 3);
-            summaryOptions.Children.Add(summaryLabel);
+            var headerOptions = new WrapPanel();
+            showPanelTitle = AddHeaderToggle(headerOptions, "显示标题", "显示「待办清单」标题");
+            showTodayDate = AddHeaderToggle(headerOptions, "显示日期和星期", "显示今天日期与星期");
+            body.Children.Add(SettingRow("面板顶部", headerOptions, null));
+            var summaryOptions = new UniformGrid { Columns = 3 };
             AddSummaryChoice(summaryOptions, HeaderSummaryMode.Always, "始终显示");
-            AddSummaryChoice(summaryOptions, HeaderSummaryMode.WhenUrgent, "仅有逾期或临期时显示");
+            AddSummaryChoice(summaryOptions, HeaderSummaryMode.WhenUrgent, "仅临期或逾期");
             AddSummaryChoice(summaryOptions, HeaderSummaryMode.Hidden, "隐藏");
-            body.Children.Add(summaryOptions);
+            var summaryRow = SettingRow("紧急统计", summaryOptions, null);
+            summaryRow.Margin = new Thickness(0, 10, 0, 0); body.Children.Add(summaryRow);
+            body.Children.Add(Rule());
 
-            Grid textSizeGrid = new Grid();
-            textSizeGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            textSizeGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            textSizeGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            textSizeGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            textSizeGrid.ColumnDefinitions.Add(new ColumnDefinition());
-            textSizeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            textSizeGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            TextBlock textSizeLabel = Text("文字大小", 14, Ink);
-            textSizeLabel.FontWeight = FontWeights.SemiBold;
-            textSizeLabel.VerticalAlignment = VerticalAlignment.Center;
-            textSizeGrid.Children.Add(textSizeLabel);
-            textScaleValue = Text("", 14, Ink);
-            textScaleValue.FontWeight = FontWeights.SemiBold;
-            textScaleValue.VerticalAlignment = VerticalAlignment.Center;
-            textScaleValue.Margin = new Thickness(10, 0, 12, 0);
-            AutomationProperties.SetName(textScaleValue, "文字大小数值");
-            Grid.SetColumn(textScaleValue, 1); textSizeGrid.Children.Add(textScaleValue);
-            Button resetTextSize = Button("恢复100%", "恢复100%", false);
-            resetTextSize.MinWidth = 0; resetTextSize.Padding = new Thickness(9, 5, 9, 5);
-            resetTextSize.Click += delegate {
-                updating = true;
-                try { textScale.Value = 100; }
-                finally { updating = false; }
-                ReadAndPreview();
-            };
-            Grid.SetColumn(resetTextSize, 2); textSizeGrid.Children.Add(resetTextSize);
-            textScale = new Slider { Minimum = 90, Maximum = 150, SmallChange = 1, LargeChange = 10,
-                TickFrequency = 5, IsSnapToTickEnabled = false, Height = 28, Margin = new Thickness(0, 7, 0, 0) };
-            AutomationProperties.SetName(textScale, "文字大小");
-            AutomationProperties.SetHelpText(textScale, "90% 到 150%，默认100%；事项文字与日期随比例调整。");
+            textScale = MakeSlider("文字大小", 90, 150, 5, "90% 到 150%，事项文字与日期随比例调整。");
+            textScaleValue = ValueLabel("文字大小数值");
             textScale.ValueChanged += delegate {
                 textScaleValue.Text = FormatTransparency(textScale.Value);
                 if (!updating) ReadAndPreview();
             };
-            Grid.SetColumnSpan(textScale, 3); Grid.SetRow(textScale, 1); textSizeGrid.Children.Add(textScale);
-            Grid textSizeEndpoints = new Grid();
-            textSizeEndpoints.Children.Add(Text("90%", 11, Muted));
-            TextBlock largeTextEnd = Text("150%", 11, Muted);
-            largeTextEnd.HorizontalAlignment = HorizontalAlignment.Right;
-            textSizeEndpoints.Children.Add(largeTextEnd);
-            Grid.SetColumnSpan(textSizeEndpoints, 3); Grid.SetRow(textSizeEndpoints, 2); textSizeGrid.Children.Add(textSizeEndpoints);
-            TextBlock textSizeHint = Text("事项文字与日期随比例调整", 12, Muted);
-            textSizeHint.Margin = new Thickness(0, 6, 0, 0);
-            Grid.SetColumnSpan(textSizeHint, 3); Grid.SetRow(textSizeHint, 3); textSizeGrid.Children.Add(textSizeHint);
-            body.Children.Add(new Border { Child = textSizeGrid, BorderBrush = Outline, BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(6), Padding = new Thickness(13, 11, 13, 10), Margin = new Thickness(0, 15, 0, 0) });
+            var resetTextSize = Button("恢复 100%", "恢复100%", false);
+            resetTextSize.MinWidth = 0; resetTextSize.Padding = new Thickness(0, 3, 5, 3);
+            resetTextSize.HorizontalAlignment = HorizontalAlignment.Left;
+            resetTextSize.Background = Brushes.Transparent; resetTextSize.BorderThickness = new Thickness(0);
+            resetTextSize.Foreground = Accent; resetTextSize.FontSize = 12;
+            resetTextSize.Click += delegate { textScale.Value = 100; };
+            body.Children.Add(SettingRow("文字大小", SliderField(textScale, textScaleValue, "90%", "150%"), resetTextSize));
 
-            Grid transparencyGrid = new Grid { Margin = new Thickness(0, 22, 0, 19) };
-            transparencyGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
-            transparencyGrid.ColumnDefinitions.Add(new ColumnDefinition());
-            TextBlock transparencyLabel = Text("背景透明度", 14, Ink);
-            transparencyLabel.FontWeight = FontWeights.SemiBold;
-            transparencyLabel.Margin = new Thickness(0, 1, 0, 0);
-            transparencyGrid.Children.Add(transparencyLabel);
-            StackPanel transparencyBody = new StackPanel();
-            Grid.SetColumn(transparencyBody, 1); transparencyGrid.Children.Add(transparencyBody);
-            transparencyValue = Text("", 14, Ink);
-            AutomationProperties.SetName(transparencyValue, "背景透明度数值");
-            transparencyBody.Children.Add(transparencyValue);
-            transparency = new Slider { Minimum = 0, Maximum = 100, SmallChange = 1, LargeChange = 10,
-                TickFrequency = 10, IsSnapToTickEnabled = false, Height = 28, Margin = new Thickness(0, 3, 0, 0) };
-            AutomationProperties.SetName(transparency, "背景透明度");
-            AutomationProperties.SetHelpText(transparency, "0% 为实色，100% 为全透明；只影响背景，不改变文字与按钮透明度。");
+            transparency = MakeSlider("背景透明度", 0, 100, 10, "0% 为实色，100% 为全透明。只影响背景，文字与按钮不变淡。");
+            transparencyValue = ValueLabel("背景透明度数值");
             transparency.ValueChanged += delegate {
                 transparencyValue.Text = FormatTransparency(transparency.Value);
                 if (!updating) ReadAndPreview();
             };
-            transparencyBody.Children.Add(transparency);
-            Grid endpoints = new Grid();
-            endpoints.Children.Add(Text("0% 实色", 11, Muted));
-            TextBlock transparentEnd = Text("100% 全透明", 11, Muted);
-            transparentEnd.HorizontalAlignment = HorizontalAlignment.Right;
-            endpoints.Children.Add(transparentEnd);
-            transparencyBody.Children.Add(endpoints);
-            TextBlock transparencyHint = Text("只影响背景，文字和按钮不变淡", 12, Muted);
-            transparencyHint.Margin = new Thickness(0, 7, 0, 0);
-            transparencyBody.Children.Add(transparencyHint);
-            body.Children.Add(transparencyGrid);
+            var transparentRow = SettingRow("背景透明度", SliderField(transparency, transparencyValue, "0% 实色", "100% 全透明"),
+                Text("仅调节背景", 12, Muted));
+            transparentRow.Margin = new Thickness(0, 10, 0, 0); body.Children.Add(transparentRow);
+            body.Children.Add(Rule());
 
-            AddColor(body, "background", "面板底色", null);
-            AddColor(body, "primary", "主要文字", "标题、事项");
-            AddColor(body, "secondary", "次要文字", "普通日期、已完成");
-            body.Children.Add(new Border { Height = 1, Background = ColorBrush("#D6E2E8"), Margin = new Thickness(0, 5, 0, 12) });
-            TextBlock information = Text("ⓘ  紧急与逾期保留状态配色", 12, Muted);
-            information.Margin = new Thickness(0, 0, 0, 8);
-            body.Children.Add(information);
+            body.Children.Add(TitleRow("自定义颜色", 15, "临期与逾期保留状态配色"));
+            var colors = new UniformGrid { Columns = 3, Margin = new Thickness(0, 12, 0, 0) };
+            AddColor(colors, "background", "面板底色", "只调整背景色");
+            AddColor(colors, "primary", "主要文字", "标题与事项");
+            AddColor(colors, "secondary", "次要文字", "普通日期与已完成事项");
+            body.Children.Add(colors);
+            body.SizeChanged += delegate {
+                int columns = body.ActualWidth < 432 ? 1 : 3;
+                if (colors.Columns != columns) {
+                    colors.Columns = columns; presetsRow.Columns = columns; summaryOptions.Columns = columns;
+                    foreach (FrameworkElement child in colors.Children)
+                        child.Margin = columns == 1 ? new Thickness(0, 0, 0, 8) : new Thickness(3, 0, 3, 0);
+                }
+            };
+            body.Children.Add(new Border { Height = 1, Background = ColorBrush("#D6E2E8"), Margin = new Thickness(0, 16, 0, 0) });
 
             Grid footer = new Grid { Margin = new Thickness(0, 12, 0, 0) };
             footer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -241,11 +188,64 @@ namespace CornerTodo
             ApplyAppearance(current.WithColorsFrom(selected), true);
         }
 
-        private CheckBox AddHeaderToggle(Panel row, string label)
+        private static Border Rule()
+        {
+            return new Border { Height = 1, Background = ColorBrush("#D1E1E8"), Margin = new Thickness(0, 15, 0, 15) };
+        }
+
+        private static DockPanel TitleRow(string title, double size, string hint)
+        {
+            var row = new DockPanel();
+            var label = Text(title, size, Ink); label.FontWeight = FontWeights.SemiBold;
+            label.Margin = new Thickness(0, 0, 8, 0); row.Children.Add(label);
+            var description = Text(hint, 12.5, Muted);
+            description.TextAlignment = TextAlignment.Right; description.VerticalAlignment = VerticalAlignment.Center; row.Children.Add(description);
+            return row;
+        }
+
+        private static DockPanel SettingRow(string title, FrameworkElement value, FrameworkElement note)
+        {
+            var row = new DockPanel();
+            var labels = new StackPanel { Width = 105, VerticalAlignment = VerticalAlignment.Center };
+            var label = Text(title, 14, Ink); label.FontWeight = FontWeights.SemiBold; labels.Children.Add(label);
+            if (note != null) { note.Margin = new Thickness(0, 3, 0, 0); labels.Children.Add(note); }
+            row.Children.Add(labels); row.Children.Add(value);
+            return row;
+        }
+
+        private static Slider MakeSlider(string label, int min, int max, int tick, string hint)
+        {
+            var slider = new Slider { Minimum = min, Maximum = max, SmallChange = 1, LargeChange = 10,
+                TickFrequency = tick, IsMoveToPointEnabled = true, Height = 26, ToolTip = hint };
+            if (!SystemParameters.HighContrast) slider.Template = Theme.ProgressSlider();
+            AutomationProperties.SetName(slider, label);
+            AutomationProperties.SetHelpText(slider, hint);
+            return slider;
+        }
+
+        private static TextBlock ValueLabel(string label)
+        {
+            var value = Text("", 15, Accent); value.FontWeight = FontWeights.SemiBold;
+            value.MinWidth = 58; value.TextAlignment = TextAlignment.Right; value.Margin = new Thickness(8, 2, 0, 0);
+            AutomationProperties.SetName(value, label);
+            return value;
+        }
+
+        private static DockPanel SliderField(Slider slider, TextBlock value, string start, string end)
+        {
+            var field = new DockPanel(); DockPanel.SetDock(value, Dock.Right); field.Children.Add(value);
+            var line = new StackPanel(); line.Children.Add(slider);
+            var endpoints = new DockPanel(); endpoints.Children.Add(Text(start, 11.5, Muted));
+            var max = Text(end, 11.5, Muted); max.TextAlignment = TextAlignment.Right; endpoints.Children.Add(max);
+            line.Children.Add(endpoints); field.Children.Add(line);
+            return field;
+        }
+
+        private CheckBox AddHeaderToggle(Panel row, string label, string accessibleName)
         {
             var control = new CheckBox { Content = label, Foreground = Ink, VerticalContentAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 3, 12, 3) };
-            AutomationProperties.SetName(control, label);
+            AutomationProperties.SetName(control, accessibleName);
             RoutedEventHandler changed = delegate { if (!updating) ReadAndPreview(); };
             control.Checked += changed;
             control.Unchecked += changed;
@@ -255,9 +255,9 @@ namespace CornerTodo
 
         private void AddSummaryChoice(Panel row, HeaderSummaryMode mode, string label)
         {
-            var choice = new RadioButton { Content = label, Foreground = Ink, FontSize = 13,
-                VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 3, 12, 3) };
-            AutomationProperties.SetName(choice, "紧急统计：" + label);
+            var choice = new RadioButton { Content = label, FontSize = 13, Padding = new Thickness(5, 6, 5, 6),
+                Style = Theme.SegmentedOption(), Margin = new Thickness(0, 2, 5, 2) };
+            AutomationProperties.SetName(choice, "紧急统计：" + (mode == HeaderSummaryMode.WhenUrgent ? "仅有逾期或临期时显示" : label));
             choice.Checked += delegate { if (!updating) ReadAndPreview(); };
             summaryChoices.Add(mode, choice);
             row.Children.Add(choice);
@@ -295,74 +295,68 @@ namespace CornerTodo
             }
         }
 
-        private void AddPreset(Grid parent, int column, string key, string label)
+        private void AddPreset(Panel parent, int column, string key, string label, AppearanceSettings preset)
         {
-            Button button = Button("", "预设：" + label, false);
-            button.Height = 60;
-            button.Margin = new Thickness(column == 0 ? 0 : 5, 0, column == 2 ? 0 : 5, 0);
-            button.Padding = new Thickness(13, 10, 10, 10);
-            Grid content = new Grid();
-            content.ColumnDefinitions.Add(new ColumnDefinition());
-            content.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            TextBlock text = Text(label, 14, Ink);
-            text.FontWeight = FontWeights.SemiBold; text.VerticalAlignment = VerticalAlignment.Center;
-            content.Children.Add(text);
-            Border selected = new Border { Width = 20, Height = 20, CornerRadius = new CornerRadius(10), Background = Accent,
-                Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-            TextBlock tick = Text("✓", 14, Brushes.White);
-            tick.HorizontalAlignment = HorizontalAlignment.Center; tick.VerticalAlignment = VerticalAlignment.Center;
-            selected.Child = tick; Grid.SetColumn(selected, 1); content.Children.Add(selected);
-            button.Content = content;
+            var button = Button("", "预设：" + label, false);
+            button.Margin = new Thickness(column == 0 ? 0 : 5, 2, column == 2 ? 0 : 5, 2);
+            button.Padding = new Thickness(0); button.Height = 65; button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            var sample = new StackPanel();
+            var name = Text(label, 14, ColorBrush(preset.PrimaryTextColor)); name.FontWeight = FontWeights.SemiBold;
+            sample.Children.Add(name);
+            var caption = Text("待办清单   3 项", 12, ColorBrush(preset.SecondaryTextColor)); caption.Margin = new Thickness(0, 4, 0, 0);
+            sample.Children.Add(caption);
+            var selected = new Border { Child = MenuDesign.Icon("tick", key == "dark" ? Brushes.White : Accent, 19),
+                Margin = new Thickness(4, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+            var content = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(selected, Dock.Right); content.Children.Add(selected); content.Children.Add(sample);
+            // Composite the preset over the same sample wallpaper to show the transparency difference.
+            var tint = (Color)ColorConverter.ConvertFromString(preset.BackgroundColor);
+            tint.A = (byte)Math.Round(255 * (1 - preset.BackgroundTransparency / 100.0));
+            var layer = new Border { Background = new SolidColorBrush(tint), Child = content,
+                CornerRadius = new CornerRadius(4), Padding = new Thickness(10, 0, 9, 0) };
+            button.Content = new Border { Background = ColorBrush("#BEDAE4"), CornerRadius = new CornerRadius(4), Child = layer, Height = 61 };
             button.Click += delegate { SelectPreset(key); };
             presets.Add(key, new PresetControl { Button = button, Selected = selected });
-            Grid.SetColumn(button, column); parent.Children.Add(button);
+            parent.Children.Add(button);
         }
 
         private void AddColor(Panel parent, string role, string label, string description)
         {
-            Grid row = new Grid { Margin = new Thickness(0, 0, 0, 13) };
-            row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(44) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
-            row.ColumnDefinitions.Add(new ColumnDefinition());
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(90) });
-            TextBlock heading = Text(label, 14, Ink);
-            heading.FontWeight = FontWeights.SemiBold; heading.VerticalAlignment = VerticalAlignment.Center;
-            row.Children.Add(heading);
-            Border swatch = new Border { Width = 44, Height = 30, CornerRadius = new CornerRadius(4),
+            var group = new StackPanel { Margin = new Thickness(3, 0, 3, 0) };
+            var heading = Text(label, 13, Muted);
+            heading.Margin = new Thickness(0, 0, 0, 6); heading.ToolTip = description; group.Children.Add(heading);
+            var row = new DockPanel();
+            var box = new Border { Background = Brushes.White, BorderBrush = Outline, BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(5), Padding = new Thickness(5, 3, 5, 3), Child = row };
+            var swatch = new Border { Width = 23, Height = 23, CornerRadius = new CornerRadius(4),
                 BorderBrush = Outline, BorderThickness = new Thickness(1), VerticalAlignment = VerticalAlignment.Center };
             AutomationProperties.SetName(swatch, label + "色块");
-            Grid.SetColumn(swatch, 1); row.Children.Add(swatch);
-            TextBox input = new TextBox { MaxLength = 7, Height = 32, Padding = new Thickness(7, 5, 7, 4),
-                Background = Brushes.White, Foreground = Ink, BorderBrush = Outline, BorderThickness = new Thickness(1),
-                VerticalContentAlignment = VerticalAlignment.Center, FontSize = 13 };
+            var input = new TextBox { MaxLength = 7, Height = 30, Padding = new Thickness(4, 0, 0, 0),
+                Background = Brushes.Transparent, Foreground = Ink, BorderThickness = new Thickness(0),
+                VerticalContentAlignment = VerticalAlignment.Center, FontFamily = new FontFamily("Consolas"), FontSize = 14 };
             AutomationProperties.SetName(input, label + " HEX");
             AutomationProperties.SetHelpText(input, "输入六位 HEX 颜色，例如 #F4F9FB。");
-            Grid.SetColumn(input, 3); row.Children.Add(input);
-            ColorControl control = new ColorControl { Role = role, Label = label, Input = input, Swatch = swatch };
+            var control = new ColorControl { Role = role, Label = label, Input = input, Swatch = swatch, Field = box };
             colorControls.Add(control);
             input.TextChanged += delegate { if (!updating) ReadAndPreview(); };
+            input.GotKeyboardFocus += delegate { if (box.BorderBrush != ErrorColor) box.BorderBrush = Accent; };
             input.LostKeyboardFocus += delegate {
                 string normalized;
                 if (!TryHex(input.Text, out normalized)) return;
                 updating = true;
-                try { input.Text = normalized; }
+                try { input.Text = normalized; box.BorderBrush = Outline; }
                 finally { updating = false; }
             };
-            Button choose = Button("自定义…", "自定义" + label, false);
-            choose.Padding = new Thickness(8, 5, 8, 5); choose.MinWidth = 0;
-            choose.Click += delegate { ChooseColor(control); };
-            Grid.SetColumn(choose, 5); row.Children.Add(choose);
-            if (description != null)
-            {
-                TextBlock hint = Text(description, 12, Muted);
-                hint.Margin = new Thickness(0, 5, 0, 0);
-                Grid.SetRow(hint, 1); Grid.SetColumn(hint, 1); Grid.SetColumnSpan(hint, 5); row.Children.Add(hint);
-            }
-            parent.Children.Add(row);
+            var swatchButton = new Button { Content = swatch, Style = Theme.FlatButton(), Padding = new Thickness(2),
+                ToolTip = "选择" + label, IsTabStop = false };
+            AutomationProperties.SetName(swatchButton, "选择" + label);
+            var choose = new Button { Content = MenuDesign.Icon("down", Muted, 17), Style = Theme.FlatButton(),
+                Padding = new Thickness(3, 5, 3, 5), ToolTip = "自定义" + label };
+            AutomationProperties.SetName(choose, "自定义" + label);
+            RoutedEventHandler select = delegate { ChooseColor(control); };
+            choose.Click += select; swatchButton.Click += select;
+            row.Children.Add(swatchButton); DockPanel.SetDock(choose, Dock.Right); row.Children.Add(choose); row.Children.Add(input);
+            group.Children.Add(box); parent.Children.Add(group);
         }
 
         private bool ReadAndPreview()
@@ -389,7 +383,7 @@ namespace CornerTodo
             {
                 string normalized;
                 bool valid = TryHex(control.Input.Text, out normalized);
-                control.Input.BorderBrush = valid ? Outline : ErrorColor;
+                control.Field.BorderBrush = !valid ? ErrorColor : control.Input.IsKeyboardFocused ? Accent : Outline;
                 if (!valid)
                 {
                     if (firstError == null) firstError = control.Label + "请输入 #RRGGBB 格式的颜色，例如 #F4F9FB。";
@@ -420,7 +414,7 @@ namespace CornerTodo
                 {
                     string color = GetColor(current, control.Role);
                     control.Input.Text = color;
-                    control.Input.BorderBrush = Outline;
+                    control.Field.BorderBrush = Outline;
                     control.Swatch.Background = ColorBrush(color);
                 }
                 RefreshSelection(); HideError();
@@ -525,7 +519,7 @@ namespace CornerTodo
         {
             public string Role, Label;
             public TextBox Input;
-            public Border Swatch;
+            public Border Swatch, Field;
         }
         private sealed class PresetControl
         {

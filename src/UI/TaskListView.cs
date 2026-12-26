@@ -33,12 +33,23 @@ namespace CornerTodo
             recurringRules = state.RecurringRules.ToDictionary(rule => rule.Id, StringComparer.Ordinal);
             var pending = TodoRules.Pending(state).ToList();
             var completed = TodoRules.Completed(state).ToList();
+            if (state.Items.Count == 0) {
+                var welcome = new StackPanel { Margin = new Thickness(0, 34, 0, 18), HorizontalAlignment = HorizontalAlignment.Center };
+                welcome.Children.Add(MenuDesign.Icon("done", palette.Accent, 30));
+                var first = Theme.Text("添加第一条待办", 16 * palette.TextScale, palette.Ink);
+                first.FontWeight = FontWeights.SemiBold; first.TextAlignment = TextAlignment.Center;
+                first.Margin = new Thickness(0, 10, 0, 4); welcome.Children.Add(first);
+                var tip = Theme.Text("点击下方「添加待办」或按 Ctrl + N", 12 * palette.TextScale, palette.Muted);
+                tip.TextAlignment = TextAlignment.Center; welcome.Children.Add(tip);
+                List.Children.Add(welcome);
+                return;
+            }
             var section = new Grid { Margin = new Thickness(0, 0, 0, 7) };
             section.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             section.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var heading = Theme.Text("未完成  " + pending.Count, 14, palette.Ink); heading.FontWeight = FontWeights.SemiBold;
             heading.VerticalAlignment = VerticalAlignment.Center; section.Children.Add(heading);
-            var sorting = new Button { Content = SortLabel(state.Settings.SortMode) + " ▾", FontSize = 11,
+            var sorting = new Button { Content = Caption(SortLabel(state.Settings.SortMode), "down", palette.Muted, 11, false), FontSize = 11,
                 Style = palette.ButtonStyle, Foreground = palette.Muted, Padding = new Thickness(6, 5, 2, 5) };
             AutomationProperties.SetName(sorting, "排序方式");
             sorting.ToolTip = "选择未完成事项的排序方式";
@@ -47,14 +58,14 @@ namespace CornerTodo
             Grid.SetColumn(sorting, 1); section.Children.Add(sorting); List.Children.Add(section);
             if (pending.Count == 0)
             {
-                var empty = Theme.Text(state.Items.Count == 0 ? "把接下来要做的事，记在这里。" : "当前待办都已完成。", 14, palette.Muted);
+                var empty = Theme.Text("当前待办都已完成。", 14, palette.Muted);
                 empty.Margin = new Thickness(0, 15, 0, 22); List.Children.Add(empty);
             }
             foreach (var item in pending) List.Children.Add(TaskRow(item, now, palette, state.Settings.ProgressMode));
             List.Children.Add(new Border { Height = 1, Background = palette.Separator, Margin = new Thickness(0, 14, 0, 11) });
-            var completedToggle = new Button { Content = (state.Settings.CompletedCollapsed ? "›  " : "⌄  ") + "已完成  " + completed.Count,
+            var completedToggle = new Button { Content = Caption("已完成  " + completed.Count, state.Settings.CompletedCollapsed ? "right" : "down", palette.Muted, 14, true),
                 Style = palette.ButtonStyle, FontSize = 14, FontWeight = FontWeights.SemiBold,
-                Foreground = palette.Muted, HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(0, 3, 10, 7) };
+                Foreground = palette.Muted, HorizontalContentAlignment = HorizontalAlignment.Left, HorizontalAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(0, 3, 10, 7) };
             AutomationProperties.SetName(completedToggle, state.Settings.CompletedCollapsed ? "展开已完成" : "收起已完成");
             completedToggle.Click += delegate { if (actions.ToggleCompletedSection != null) actions.ToggleCompletedSection(); };
             List.Children.Add(completedToggle);
@@ -66,6 +77,19 @@ namespace CornerTodo
                     var empty = Theme.Text("完成的事项会保留在这里", 12, palette.Muted); empty.Margin = new Thickness(0, 5, 0, 10); List.Children.Add(empty);
                 }
             }
+        }
+
+        private static StackPanel Caption(string text, string icon, Brush color, double size, bool leading)
+        {
+            var line = new StackPanel { Orientation = Orientation.Horizontal };
+            var arrow = MenuDesign.Icon(icon, color, leading ? 16 : 12);
+            arrow.Margin = leading ? new Thickness(0, 0, 5, 0) : new Thickness(4, 0, 0, 0);
+            var label = Theme.Text(text, size, color);
+            label.VerticalAlignment = VerticalAlignment.Center;
+            if (leading) line.Children.Add(arrow);
+            line.Children.Add(label);
+            if (!leading) line.Children.Add(arrow);
+            return line;
         }
 
         // Measure the actual tools (including file count and font scale). Keep the same
@@ -208,17 +232,8 @@ namespace CornerTodo
             bool manual = !item.IsCompleted && item.Progress.HasValue && mode != ProgressDisplay.Hidden && mode != ProgressDisplay.Elapsed;
             bool elapsed = !item.IsCompleted && item.HasDeadline && mode != ProgressDisplay.Hidden && mode != ProgressDisplay.Completion &&
                 (!manual || mode == ProgressDisplay.Both);
-            if (elapsed) {
-                var timeBar = TimeBar(item, now, palette);
-                if (manual) {
-                    var line = new DockPanel();
-                    var label = Theme.Text("时间", 11 * palette.TextScale, palette.Muted);
-                    label.Margin = new Thickness(0, 0, 7, 0); line.Children.Add(label);
-                    timeBar.Margin = new Thickness(0, 0, 56 * palette.TextScale + 7, 0);
-                    line.Children.Add(timeBar); textArea.Children.Add(line);
-                } else textArea.Children.Add(timeBar);
-            }
-            if (manual) textArea.Children.Add(ProgressView.TaskProgress(item, palette, actions, elapsed));
+            if (elapsed) textArea.Children.Add(TimeBar(item, now, palette));
+            if (manual) textArea.Children.Add(ProgressView.TaskProgress(item, palette, actions));
             Grid.SetColumn(textArea, 1); row.Children.Add(textArea);
             DateTime localDue = item.DueDate.Kind == DateTimeKind.Utc ? item.DueDate.ToLocalTime() : item.DueDate;
             string description = item.Text + (item.HasDeadline ? "\n截止：" + localDue.ToString(item.HasTime ? "yyyy年M月d日 HH:mm" : "yyyy年M月d日") : "\n未设截止");
@@ -251,23 +266,23 @@ namespace CornerTodo
             });
             var menu = new ContextMenu();
             bool repeated = !String.IsNullOrEmpty(item.RecurringRuleId);
-            var edit = new MenuItem { Header = repeated ? "编辑本次事项" : "编辑" }; edit.Click += delegate { if (actions.Edit != null) actions.Edit(item); };
-            var toggle = new MenuItem { Header = item.IsCompleted ? "恢复为未完成" : "标记为已完成" };
+            var edit = new MenuItem { Icon = MenuDesign.Icon("pen", Theme.Muted), Header = repeated ? "编辑本次事项" : "编辑" }; edit.Click += delegate { if (actions.Edit != null) actions.Edit(item); };
+            var toggle = new MenuItem { Icon = MenuDesign.Icon("done", Theme.Muted), Header = item.IsCompleted ? "恢复为未完成" : "标记为已完成" };
             toggle.Click += delegate { if (actions.SetCompleted != null) actions.SetCompleted(item, !item.IsCompleted); };
-            var delete = new MenuItem { Header = repeated ? "删除本次事项…" : "删除" }; delete.Click += delegate { if (actions.Delete != null) actions.Delete(item); };
+            var delete = new MenuItem { Icon = MenuDesign.Icon("trash", Theme.Warning), Foreground = Theme.Warning, Header = repeated ? "删除本次事项" : "删除" }; delete.Click += delegate { if (actions.Delete != null) actions.Delete(item); };
             menu.Items.Add(edit); menu.Items.Add(toggle);
-            var relatedFiles = new MenuItem { Header = "相关文件…" };
+            var relatedFiles = new MenuItem { Header = "相关文件", Icon = MenuDesign.Icon("files", Theme.Muted) };
             relatedFiles.Click += delegate { if (actions.OpenFiles != null) actions.OpenFiles(item, row); };
             menu.Items.Add(relatedFiles);
             RecurringTaskRule rule;
             if (repeated && recurringRules.TryGetValue(item.RecurringRuleId, out rule) && !rule.IsStopped) {
-                var editRule = new MenuItem { Header = "修改后续重复规则" };
-                editRule.Click += delegate { if (actions.EditRecurringRule != null) actions.EditRecurringRule(item); }; menu.Items.Add(editRule);
                 menu.Items.Add(new Separator());
+                var editRule = new MenuItem { Header = "修改后续重复规则", Icon = MenuDesign.Icon("repeat", Theme.Muted) };
+                editRule.Click += delegate { if (actions.EditRecurringRule != null) actions.EditRecurringRule(item); }; menu.Items.Add(editRule);
                 bool pauseRequested = !rule.IsPaused;
-                var pause = new MenuItem { Header = rule.IsPaused ? "恢复后续生成" : "暂停后续生成" };
+                var pause = new MenuItem { Icon = MenuDesign.Icon(rule.IsPaused ? "repeat" : "pause", Theme.Muted), Header = rule.IsPaused ? "恢复后续生成" : "暂停后续生成" };
                 pause.Click += delegate { if (actions.SetRecurringPaused != null) actions.SetRecurringPaused(item, pauseRequested); }; menu.Items.Add(pause);
-                var stop = new MenuItem { Header = "停止后续重复…" };
+                var stop = new MenuItem { Header = "停止后续重复", Foreground = Theme.Warning, Icon = MenuDesign.Icon("stop", Theme.Warning) };
                 stop.Click += delegate { if (actions.StopRecurringRule != null) actions.StopRecurringRule(item); }; menu.Items.Add(stop);
             }
             menu.Items.Add(new Separator()); menu.Items.Add(delete);
@@ -315,12 +330,17 @@ namespace CornerTodo
                 + (String.IsNullOrEmpty(item.RepeatLabel) ? "" : " · ↻ " + item.RepeatLabel);
         }
 
-        private static string ProgressLabel(TodoItem item, DateTime now)
+        private static string ElapsedPercent(TodoItem item, DateTime now)
         {
             // Round down until the actual deadline, so 99.9% never says it is due.
             double progress = TodoRules.TimeProgress(item, now);
             int percent = progress >= 1 ? 100 : (int)Math.Min(99, Math.Floor(progress * 100 + 0.00000001));
-            return "时间已用 " + percent.ToString(CultureInfo.InvariantCulture) + "%（不是完成进度）";
+            return percent.ToString(CultureInfo.InvariantCulture) + "%";
+        }
+
+        private static string ProgressLabel(TodoItem item, DateTime now)
+        {
+            return "时间已用 " + ElapsedPercent(item, now) + "，按截止时间自动计算";
         }
 
         internal void UpdateTimes(DateTime now)
@@ -334,6 +354,11 @@ namespace CornerTodo
         {
             double progress = TodoRules.TimeProgress(item, now);
             Brush color = TodoRules.IsOverdue(item, now) ? palette.Warning : TodoRules.IsUrgent(item, now) ? palette.Urgent : palette.Accent;
+            var line = new DockPanel();
+            var number = Theme.Text("时间 " + ElapsedPercent(item, now), 12 * palette.TextScale, palette.Muted);
+            number.MinWidth = 70 * palette.TextScale; number.TextAlignment = TextAlignment.Right;
+            number.Margin = new Thickness(7, 2, 0, 2); number.VerticalAlignment = VerticalAlignment.Center;
+            DockPanel.SetDock(number, Dock.Right); line.Children.Add(number);
             var tooltip = new ToolTip { Content = ProgressLabel(item, now) };
             var hitArea = new Grid { Height = 11, Background = Brushes.Transparent, Tag = "time-progress", ToolTip = tooltip };
             AutomationProperties.SetName(hitArea, item.Text + "：" + ProgressLabel(item, now));
@@ -346,16 +371,19 @@ namespace CornerTodo
                 Tag = "time-fill", Visibility = progress <= 0 ? Visibility.Hidden : Visibility.Visible };
             fillLayout.Children.Add(fill);
             hitArea.Children.Add(track); hitArea.Children.Add(fillLayout);
+            line.Children.Add(hitArea);
+            number.ToolTip = "时间进度随时间自动变化。要手动填写，请在编辑中开启「跟踪完成进度」。";
             timeRefreshers.Add(delegate(DateTime current) {
                 double fraction = TodoRules.TimeProgress(item, current);
                 fillLayout.ColumnDefinitions[0].Width = new GridLength(fraction, GridUnitType.Star);
                 fillLayout.ColumnDefinitions[1].Width = new GridLength(1 - fraction, GridUnitType.Star);
                 fill.Visibility = fraction <= 0 ? Visibility.Hidden : Visibility.Visible;
                 fill.Background = TodoRules.IsOverdue(item, current) ? palette.Warning : TodoRules.IsUrgent(item, current) ? palette.Urgent : palette.Accent;
+                number.Text = "时间 " + ElapsedPercent(item, current);
                 tooltip.Content = ProgressLabel(item, current);
                 AutomationProperties.SetName(hitArea, item.Text + "：" + ProgressLabel(item, current));
             });
-            return hitArea;
+            return line;
         }
 
         private static Brush Tint(SolidColorBrush brush, byte alpha)

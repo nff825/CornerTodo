@@ -30,6 +30,9 @@
     <Compile Include="src/Tasks/ITodoStore.cs"><TestGroups>Store;Session</TestGroups></Compile>
     <Compile Include="src/App/LaunchOptions.cs" />
     <Compile Include="src/UI/MainWindow.cs" />
+    <Compile Include="src/UI/MainWindow.Menu.cs" />
+    <Compile Include="src/UI/MenuDesign.cs" />
+    <Compile Include="src/UI/PanelDialogs.cs" />
     <Compile Include="src/Tasks/Models.cs"><TestGroups>Store;Session</TestGroups></Compile>
     <Compile Include="src/Tasks/RecurringTasks.cs"><TestGroups>Store;Session</TestGroups></Compile>
     <Compile Include="src/Tasks/ReminderRules.cs"><TestGroups>Store;Session</TestGroups></Compile>
@@ -46,6 +49,7 @@
     <Compile Include="src/UI/DataImportWindow.cs" />
     <Compile Include="src/UI/MainWindow.DataImport.cs" />
     <Compile Include="src/Tasks/TaskDraft.cs"><TestGroups>Session</TestGroups></Compile>
+    <Compile Include="src/UI/EditorStyles.cs" />
     <Compile Include="src/UI/TaskEditor.cs" />
     <Compile Include="src/UI/TaskEditor.Planning.cs" />
     <Compile Include="src/UI/RecurrenceDatesPicker.cs" />
@@ -181,6 +185,9 @@
     <CornerTodoPublicFile Include="docs/releases/v1.18.0.md" />
     <CornerTodoPublicFile Include="docs/releases/v1.18.1.md" />
     <CornerTodoPublicFile Include="docs/releases/v1.18.2.md" />
+    <CornerTodoPublicFile Include="docs/USAGE.md" />
+    <CornerTodoPublicFile Include="docs/releases/STARTUP.md" />
+    <CornerTodoPublicFile Include="docs/releases/v1.19.0.md" />
     <CornerTodoPublicFile Include="docs/releases/v1.18.3.md" />
     <CornerTodoPublicFile Include="docs/images/planning-start.png" />
     <CornerTodoPublicFile Include="docs/images/planning-progress.png" />
@@ -231,6 +238,16 @@
     <CornerTodoPublicFile Include="docs/images/file-drop-task-row.png" />
     <CornerTodoPublicFile Include="docs/images/compact-header.png" />
     <CornerTodoPublicFile Include="docs/images/header-options.png" />
+    <CornerTodoPublicFile Include="docs/images/v119-panel.png" />
+    <CornerTodoPublicFile Include="docs/images/v119-menu.png" />
+    <CornerTodoPublicFile Include="docs/images/v119-editor.png" />
+    <CornerTodoPublicFile Include="docs/images/v119-repeat.png" />
+    <CornerTodoPublicFile Include="docs/images/v119-calendar.png" />
+    <CornerTodoPublicFile Include="docs/images/v119-quadrants.png" />
+    <CornerTodoPublicFile Include="docs/images/v119-appearance.png" />
+    <CornerTodoPublicFile Include="docs/images/v119-rules.png" />
+    <CornerTodoPublicFile Include="docs/images/v119-dates.png" />
+    <CornerTodoPublicFile Include="docs/images/v119-overview.png" />
     <!-- Keep linked task rules and Mac development UI in the same public source snapshot. -->
     <CornerTodoPublicFile Include="macOS/VERSION" />
     <CornerTodoPublicFile Include="macOS/README.md" />

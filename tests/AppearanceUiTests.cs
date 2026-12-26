@@ -346,7 +346,7 @@ internal static class AppearanceUiTests
             Near(titleTop, panel.DateText.TranslatePoint(new Point(), panel.Root).Y, "The date must move to the old title position");
             Near(toolbarTop, panel.ToolbarSurface.TranslatePoint(new Point(), panel.Root).Y, "Hiding the title moved the toolbar");
             Near(footerTop, panel.AddButton.TranslatePoint(new Point(), panel.Root).Y, "Hiding the title moved the footer");
-            Assert(panel.DateText.Text.Contains("星期三") && panel.AttentionText.Text.Contains("6小时内") &&
+            Assert(panel.DateText.Text.Contains("星期三") && panel.AttentionSummary.Contains("6小时内") &&
                 panel.AttentionText.Visibility == Visibility.Visible && panel.MoreButton.IsEnabled && panel.CollapseButton.IsEnabled,
                 "Hiding the title must keep the date, statistics and both header actions.");
             HitTestResult hit = VisualTreeHelper.HitTest(panel.Header, new Point(panel.Header.ActualWidth / 2, 3));
@@ -378,10 +378,20 @@ internal static class AppearanceUiTests
                 "The compact header hid an individual task deadline.");
             var deadline = state.Items[0].DueDate;
             panel.UpdateHeader(state, deadline.AddHours(-6), false, compact);
-            Assert(panel.AttentionText.Visibility == Visibility.Visible && panel.AttentionText.Text == "6小时内 1 项" &&
+            Assert(panel.AttentionText.Visibility == Visibility.Visible && panel.AttentionSummary == "6小时内 1 项" &&
                 panel.DateText.Visibility == Visibility.Collapsed, "Clock refresh lost compact preview or missed six-hour transition.");
+            state.Settings.Collapsed = state.Settings.QuadrantOverview = true;
+            panel.UpdateHeader(state, deadline.AddHours(-6), false, compact);
+            Assert(panel.DateText.Text.Contains("6小时内 1 项") && !panel.DateText.Text.Contains("逾期 0") &&
+                panel.EdgeButton.ToolTip.ToString().Contains("6小时内 1 项"), "Overview and capsule need the actual urgent count.");
+            compact.UrgencySummaryMode = HeaderSummaryMode.Hidden;
             panel.UpdateHeader(state, deadline.AddMinutes(1), false, compact);
-            Assert(panel.AttentionText.Text == "逾期 1 项", "Conditional summary must switch to overdue and omit empty counts.");
+            Assert(!AutomationProperties.GetName(panel.EdgeButton).Contains("逾期") &&
+                !panel.EdgeButton.ToolTip.ToString().Contains("逾期"), "Hidden statistics leaked into the edge capsule.");
+            state.Settings.Collapsed = state.Settings.QuadrantOverview = false;
+            compact.UrgencySummaryMode = HeaderSummaryMode.WhenUrgent;
+            panel.UpdateHeader(state, deadline.AddMinutes(1), false, compact);
+            Assert(panel.AttentionSummary == "逾期 1 项", "Conditional summary must switch to overdue and omit empty counts.");
             state.Items[0].IsCompleted = true;
             panel.UpdateHeader(state, deadline.AddMinutes(1), false, compact);
             Assert(panel.AttentionText.Visibility == Visibility.Collapsed, "Completing the urgent task left an empty statistics row.");
@@ -703,8 +713,10 @@ internal static class AppearanceUiTests
             Assert(Find<Button>(editor, "预设：清晰浅色").BorderThickness.Left == 2,
                 "A custom text scale cleared the matching light color preset selection.");
             Near(14, editor.FontSize, "The appearance editor's own text scale");
-            Near(28, Descendants((DependencyObject)editor.Content).OfType<TextBlock>().Single(text => text.Text == "外观设置").FontSize,
-                "The appearance heading should keep its original size");
+            Near(23, Descendants((DependencyObject)editor.Content).OfType<TextBlock>().Single(text => text.Text == "外观设置").FontSize,
+                "The appearance heading should retain its fixed size");
+            Assert(Descendants((DependencyObject)editor.Content).OfType<TextBlock>().Count(text => text.Text == "待办清单   3 项") == 3,
+                "Each appearance preset should show its text sample.");
             AppearanceSettings clone = editor.CurrentAppearance; clone.TextScale = 0.9;
             Near(1.25, editor.CurrentAppearance.TextScale, "The editor exposes the mutable text-scale draft");
 
@@ -813,8 +825,18 @@ internal static class AppearanceUiTests
         {
             TextBlock text = texts[i];
             SolidColorBrush brush = text.Foreground as SolidColorBrush;
-            values.Add(i.ToString(CultureInfo.InvariantCulture) + ":" + text.Text,
-                (brush == null ? "null" : brush.Color.ToString()) + ":" + text.Opacity.ToString("R", CultureInfo.InvariantCulture));
+            string label = text.Text;
+            string colors = brush == null ? "null" : brush.Color.ToString();
+            if (text == window.Panel.AttentionText)
+            {
+                // TextBlock.Text can lag changes to the individually colored runs on an unshown window.
+                var runs = text.Inlines.OfType<Run>().ToArray();
+                label = String.Concat(runs.Select(run => run.Text));
+                Assert(label == window.Panel.AttentionSummary, "Urgency text differs from the accessible header summary.");
+                colors += ":" + String.Join(",", runs.Select(run => run.Foreground.ToString()));
+            }
+            values.Add(i.ToString(CultureInfo.InvariantCulture) + ":" + label,
+                colors + ":" + text.Opacity.ToString("R", CultureInfo.InvariantCulture));
         }
         return values;
     }

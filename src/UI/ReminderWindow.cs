@@ -20,7 +20,10 @@ namespace CornerTodo
         private readonly Func<DateTime> now;
         private readonly Style secondaryStyle;
         private readonly List<TodoItem> renderedItems = new List<TodoItem>();
-        private readonly List<TextBlock> remainingLabels = new List<TextBlock>();
+        private readonly List<Border> badges = new List<Border>();
+        private static readonly Brush LateBackground = Theme.Brush("#FBE9E5");
+        private static readonly Brush UpcomingBackground = Theme.Brush("#E0F2F0");
+        private static readonly Brush UpcomingInk = Theme.Brush("#116F73");
         private Action<TodoItem> view, complete;
         internal event Action DismissRequested;
         internal ScrollViewer ReminderScroll { get { return scroll; } }
@@ -43,15 +46,19 @@ namespace CornerTodo
             var root = new StackPanel(); surface.Child = root; Content = surface;
             var header = new Grid(); header.ColumnDefinitions.Add(new ColumnDefinition());
             header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var heading = Theme.Text("CornerTodo · 事项提醒", 13, Theme.Ink); heading.VerticalAlignment = VerticalAlignment.Center;
-            header.Children.Add(heading);
-            var close = new Button { Content = "×", Width = 28, Height = 28, FontSize = 20, Padding = new Thickness(0),
+            var heading = Theme.Text("事项提醒", 17, Theme.Ink);
+            heading.FontWeight = FontWeights.SemiBold;
+            count = Theme.Text("", 13, Theme.Muted); count.Margin = new Thickness(10, 0, 0, 0);
+            count.VerticalAlignment = VerticalAlignment.Center;
+            var labels = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            labels.Children.Add(heading); labels.Children.Add(count); header.Children.Add(labels);
+            var cross = new System.Windows.Shapes.Path { Data = Geometry.Parse("M3,3 L13,13 M3,13 L13,3"), Width = 16, Height = 16,
+                Stroke = Theme.Muted, StrokeThickness = 1.6, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round };
+            var close = new Button { Content = cross, Width = 28, Height = 28, Padding = new Thickness(0),
                 Style = Theme.FlatButton(), ToolTip = "关闭本次提示，不改变事项状态", Tag = "reminder-dismiss" };
             AutomationProperties.SetName(close, "关闭提醒，不改变事项状态");
             close.Click += delegate { Action handler = DismissRequested; if (handler != null) handler(); };
             Grid.SetColumn(close, 1); header.Children.Add(close); root.Children.Add(header);
-            count = Theme.Text("", 12, Theme.Muted); count.Margin = new Thickness(0, 4, 0, 2);
-            root.Children.Add(count);
             rows = new StackPanel();
             scroll = new ScrollViewer { Content = rows, MaxHeight = 390, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Style = Theme.PanelScrollViewer(), Foreground = Theme.Muted };
@@ -71,8 +78,9 @@ namespace CornerTodo
                 unchanged = next.Id == previous.Id && next.ReminderPlanId == previous.ReminderPlanId
                     && next.Text == previous.Text && next.DueDate == previous.DueDate;
             }
+            DateTime stamp = now();
             if (unchanged) {
-                for (int index = 0; index < items.Count; index++) remainingLabels[index].Text = Remaining(items[index], now());
+                for (int index = 0; index < items.Count; index++) UpdateBadge(badges[index], items[index], stamp);
                 return;
             }
             // A failed completion belongs to its reminder plan, not the entire batch.
@@ -82,31 +90,69 @@ namespace CornerTodo
                 error.Visibility = Visibility.Collapsed;
             }
             double offset = scroll.VerticalOffset;
-            renderedItems.Clear(); remainingLabels.Clear();
+            renderedItems.Clear(); badges.Clear();
             rows.Children.Clear();
-            count.Text = items.Count > 1 ? "共 " + items.Count + " 项待处理提醒" : "";
-            count.Visibility = items.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-            for (int index = 0; index < items.Count; index++) {
-                if (index > 0) rows.Children.Add(new Border { Height = 1, Background = Theme.Brush("#D4E2E8"), Margin = new Thickness(0, 13, 0, 10) });
-                TodoItem item = TodoStateCopy.Copy(items[index]);
+            count.Text = items.Count + " 项";
+            foreach (TodoItem source in items) {
+                TodoItem item = TodoStateCopy.Copy(source);
                 renderedItems.Add(item);
-                var row = new StackPanel { Margin = new Thickness(0, 5, 0, 0), Tag = item.Id };
-                var title = Theme.Text(item.Text, 17, Theme.Ink); title.FontWeight = FontWeights.SemiBold; row.Children.Add(title);
-                var remaining = Theme.Text(Remaining(item, now()), 13, Theme.Muted); remaining.Margin = new Thickness(0, 8, 0, 0); row.Children.Add(remaining);
-                remainingLabels.Add(remaining);
-                DateTime due = item.DueDate.Kind == DateTimeKind.Utc ? item.DueDate.ToLocalTime() : item.DueDate;
-                var deadline = Theme.Text(due.ToString("M月d日 HH:mm", CultureInfo.InvariantCulture) + " 截止", 12, Theme.Muted);
-                deadline.Margin = new Thickness(0, 3, 0, 10); row.Children.Add(deadline);
-                var actions = new Grid(); actions.ColumnDefinitions.Add(new ColumnDefinition()); actions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) }); actions.ColumnDefinitions.Add(new ColumnDefinition());
-                var open = new Button { Content = "查看事项", Style = secondaryStyle, Background = Brushes.White, Padding = new Thickness(7, 6, 7, 6),
-                    BorderBrush = Theme.Brush("#9CB7C4"), BorderThickness = new Thickness(1), Tag = "reminder-view" };
-                open.Click += delegate { if (this.view != null) this.view(item); };
-                var finish = new Button { Content = "标记完成", Style = Theme.PrimaryButton(), Padding = new Thickness(7, 6, 7, 6), Tag = "reminder-complete" };
-                finish.Click += delegate { if (this.complete != null) this.complete(item); };
-                actions.Children.Add(open); Grid.SetColumn(finish, 2); actions.Children.Add(finish); row.Children.Add(actions);
-                rows.Children.Add(row);
+                rows.Children.Add(BuildRow(item, stamp));
             }
             scroll.ScrollToVerticalOffset(offset);
+        }
+
+        private StackPanel BuildRow(TodoItem item, DateTime stamp)
+        {
+            var row = new StackPanel { Tag = item.Id };
+            row.Children.Add(new Border { Height = 1, Background = Theme.Brush("#D4E2E8"), Margin = new Thickness(0, 10, 0, 10) });
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition());
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            for (int i = 0; i < 4; ++i) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            row.Children.Add(grid);
+            var title = Theme.Text(item.Text, 16, Theme.Ink);
+            title.FontWeight = FontWeights.SemiBold; title.VerticalAlignment = VerticalAlignment.Center;
+            title.Margin = new Thickness(0, 0, 8, 0); grid.Children.Add(title);
+            var badge = new Border { Child = Theme.Text("", 12, Theme.Muted), Padding = new Thickness(8, 4, 8, 4),
+                CornerRadius = new CornerRadius(5), VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
+            UpdateBadge(badge, item, stamp); badges.Add(badge); grid.Children.Add(badge);
+
+            DateTime due = item.DueDate.Kind == DateTimeKind.Utc ? item.DueDate.ToLocalTime() : item.DueDate;
+            var deadline = Theme.Text(due.ToString("M月d日 HH:mm", CultureInfo.InvariantCulture) + " 截止", 12.5, Theme.Muted);
+            deadline.Margin = new Thickness(0, 7, 0, 0); deadline.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetRow(deadline, 2); grid.Children.Add(deadline);
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 7, 0, 0),
+                HorizontalAlignment = HorizontalAlignment.Right };
+            var open = new Button { Content = "查看事项", Style = Theme.FlatButton(), FontSize = 13,
+                Padding = new Thickness(10, 5, 10, 5), Tag = "reminder-view" };
+            open.Click += delegate { if (this.view != null) this.view(item); };
+            var finish = new Button { Content = "标记完成", Style = secondaryStyle, FontSize = 13, Background = Brushes.White,
+                BorderBrush = Theme.Brush("#BED2D9"), BorderThickness = new Thickness(1), Padding = new Thickness(10, 5, 10, 5), Tag = "reminder-complete" };
+            finish.Click += delegate { if (this.complete != null) this.complete(item); };
+            actions.Children.Add(open); actions.Children.Add(finish); grid.Children.Add(actions);
+            ArrangeRow(title, badge, deadline, actions, Width < 355);
+            grid.SizeChanged += delegate { ArrangeRow(title, badge, deadline, actions, grid.ActualWidth < 300); };
+            return row;
+        }
+
+        private static void ArrangeRow(TextBlock title, Border badge, TextBlock deadline, StackPanel actions, bool narrow)
+        {
+            int span = narrow ? 2 : 1;
+            Grid.SetColumnSpan(title, span); Grid.SetColumnSpan(deadline, span);
+            Grid.SetRow(badge, narrow ? 1 : 0); Grid.SetColumn(badge, narrow ? 0 : 1); Grid.SetColumnSpan(badge, span);
+            Grid.SetRow(actions, narrow ? 3 : 2); Grid.SetColumn(actions, narrow ? 0 : 1); Grid.SetColumnSpan(actions, span);
+            badge.HorizontalAlignment = narrow ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+            badge.Margin = new Thickness(0, narrow ? 5 : 0, 0, 0);
+        }
+
+        private static void UpdateBadge(Border badge, TodoItem item, DateTime stamp)
+        {
+            bool late = ReminderRules.ToUtc(item.DueDate) <= ReminderRules.ToUtc(stamp);
+            var label = (TextBlock)badge.Child;
+            label.Text = Remaining(item, stamp);
+            label.FontWeight = FontWeights.SemiBold;
+            label.Foreground = late ? Theme.Warning : UpcomingInk;
+            badge.Background = late ? LateBackground : UpcomingBackground;
         }
 
         internal void ShowFailure(TodoItem notification, string text)

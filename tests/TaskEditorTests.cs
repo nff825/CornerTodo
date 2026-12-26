@@ -169,8 +169,10 @@ internal static class TaskEditorTests
                 ComboBox hour = host.Find<ComboBox>("截止小时，24小时制");
                 Assert(deadlineBody.Visibility == Visibility.Visible, "Dated editors should initially show date/time controls.");
                 enabled.IsChecked = false; host.Layout();
-                Assert(deadlineBody.Visibility == Visibility.Collapsed && host.Find<TextBlock>("无截止日期说明").Visibility == Visibility.Visible && host.Find<TextBlock>("无截止日期说明").ActualHeight > 0,
-                    "Disabling the deadline must collapse its entire control group and show the no-deadline hint.");
+                Assert(deadlineBody.Visibility == Visibility.Collapsed &&
+                    !host.All<TextBlock>().Any(t => t.Text.Contains("未设截止，可随时补充") || t.Text.Contains("可点选或输入")) &&
+                    host.Find<TextBlock>("提醒启用说明").Text == "需设置截止时刻",
+                    "An undated draft must hide the date controls and explain only why reminders are unavailable.");
                 enabled.IsChecked = true; host.Layout();
                 Assert(deadlineBody.Visibility == Visibility.Visible && date.SelectedDate == dated.DueDate.ToLocalTime().Date &&
                     hour.Text == dated.DueDate.ToLocalTime().ToString("HH"), "Toggling the deadline discarded the draft date/time.");

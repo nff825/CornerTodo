@@ -45,8 +45,8 @@ namespace CornerTodo
             calendar.Children.Add(body); columns.Children.Add(calendar);
             var navigation = new DockPanel { Margin = new Thickness(0, 0, 0, 3) };
             var buttonStyle = Theme.FlatButton();
-            previous = new Button { Content = "‹", Width = 28, Style = buttonStyle, Padding = new Thickness(2), FontSize = 17 };
-            next = new Button { Content = "›", Width = 28, Style = buttonStyle, Padding = new Thickness(2), FontSize = 17 };
+            previous = new Button { Content = MenuDesign.Icon("left", Theme.Accent, 16), Width = 28, Height = 26, Style = buttonStyle, Padding = new Thickness(2) };
+            next = new Button { Content = MenuDesign.Icon("right", Theme.Accent, 16), Width = 28, Height = 26, Style = buttonStyle, Padding = new Thickness(2) };
             AutomationProperties.SetName(previous, "指定日期上个月"); AutomationProperties.SetName(next, "指定日期下个月");
             previous.Click += delegate { MoveMonth(-1); }; next.Click += delegate { MoveMonth(1); };
             DockPanel.SetDock(previous, Dock.Left); DockPanel.SetDock(next, Dock.Right);
@@ -75,6 +75,17 @@ namespace CornerTodo
             chips = new ListBox { ItemsSource = selected, BorderThickness = new Thickness(0), Background = Brushes.Transparent,
                 MaxHeight = 170, ItemTemplate = new DataTemplate { VisualTree = remove }, Language = System.Windows.Markup.XmlLanguage.GetLanguage("zh-CN") };
             ScrollViewer.SetHorizontalScrollBarVisibility(chips, ScrollBarVisibility.Disabled);
+            if (!SystemParameters.HighContrast) {
+                var scroller = new FrameworkElementFactory(typeof(ScrollViewer));
+                scroller.SetValue(StyleProperty, Theme.PanelScrollViewer());
+                scroller.SetValue(ScrollViewer.CanContentScrollProperty, true);
+                scroller.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Auto);
+                scroller.SetValue(ScrollViewer.HorizontalScrollBarVisibilityProperty, ScrollBarVisibility.Disabled);
+                scroller.SetValue(ScrollViewer.ForegroundProperty, Theme.Muted);
+                scroller.SetValue(FocusableProperty, false);
+                scroller.AppendChild(new FrameworkElementFactory(typeof(ItemsPresenter)));
+                chips.Template = new ControlTemplate(typeof(ListBox)) { VisualTree = scroller };
+            }
             chips.AddHandler(Button.ClickEvent, new RoutedEventHandler(delegate(object sender, RoutedEventArgs args) {
                 var button = args.OriginalSource as Button;
                 if (button == null || !(button.DataContext is DateTime)) return;
@@ -87,15 +98,14 @@ namespace CornerTodo
             }));
             selection.Children.Add(chips);
             SizeChanged += delegate {
-                bool narrow = ActualWidth > 0 && ActualWidth < 320;
+                bool narrow = ActualWidth > 0 && ActualWidth < 346;
                 Grid.SetColumnSpan(calendar, narrow ? 2 : 1);
                 Grid.SetRow(selection, narrow ? 1 : 0); Grid.SetColumn(selection, narrow ? 0 : 1);
                 Grid.SetColumnSpan(selection, narrow ? 2 : 1);
                 selection.Margin = narrow ? new Thickness(0, 4, 0, 0) : new Thickness(9, 0, 0, 0);
-                chips.MaxHeight = narrow ? 84 : 170;
+                chips.MaxHeight = narrow ? 104 : 170;
             };
-            var help = Theme.Text("再次点击日期可取消选择。每个日期生成一期，可分别勾选完成。", 11, Theme.Muted);
-            help.Margin = new Thickness(0, 5, 0, 0); Children.Add(help);
+            count.ToolTip = "再次点击日期可取消选择，每个日期生成一期。";
         }
 
         internal void EnsureCalendar(DateTime initialStart)

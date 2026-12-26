@@ -20,6 +20,7 @@ internal static class OffscreenUiTests
 {
     private static readonly StringBuilder Report = new StringBuilder();
     private static string outputDirectory;
+    private static readonly string IsolatedData = "isolated-" + Guid.NewGuid().ToString("N");
     private static int assertions;
     private const double Scale = 1.5;
     private const double Dpi = 144;
@@ -46,6 +47,7 @@ internal static class OffscreenUiTests
             ValidateBaselineSave();
             ValidateLegacyUtcEditor();
             ValidateSortPersistence();
+            ValidateDecisionDialog();
             RenderOptionalDeadlinePreviews(now);
             RenderRecurringPreviews(now);
             EdgeUiTests.Run(outputDirectory);
@@ -95,7 +97,7 @@ internal static class OffscreenUiTests
 
     private static void RenderScenario(string name, TodoState state, DateTime now)
     {
-        string isolatedData = Path.Combine(outputDirectory, "isolated-data", name);
+        string isolatedData = Path.Combine(outputDirectory, IsolatedData, name);
         TodoStore store = new TodoStore(isolatedData);
         MainWindow window = new MainWindow(store, state, true, true);
         try
@@ -183,7 +185,7 @@ internal static class OffscreenUiTests
                 Assert(!Descendants(row).OfType<Grid>().Any(grid => Object.Equals(grid.Tag, "time-progress")), "Undated preview row displayed an elapsed bar.");
                 Assert(Descendants(row).OfType<TextBlock>().Any(text => text.Text == "未设截止"), "Undated preview row lost its status label.");
             }
-            Assert(view.AttentionText.Text == "逾期 0 项 · 6小时内 0 项", "Undated preview fixture contributed to attention statistics.");
+            Assert(view.AttentionSummary == "逾期 0 项 · 6小时内 0 项", "Undated preview fixture contributed to attention statistics.");
             view.Scroll.ScrollToBottom(); canvas.UpdateLayout();
             Assert(Math.Abs(view.Scroll.VerticalOffset - view.Scroll.ScrollableHeight) < 1, "Optional-deadline preview cannot reach its final row.");
         }
@@ -210,22 +212,24 @@ internal static class OffscreenUiTests
         // Keep all recurrence examples on the same processed Monday, independent
         // of the machine clock used by the other deadline scenarios.
         now = new DateTime(2026, 11, 2, 10, 0, 0);
+        double compactFieldsHeight;
         TaskEditor compact = new TaskEditor(new TodoItem { Text = "整理研究记录", HasDeadline = false });
         try {
             RenderRecurringWindow(compact, "recurring-editor-default");
+            compactFieldsHeight = Field<StackPanel>(compact, "fields").ActualHeight;
             Assert(!Field<CheckBox>(compact, "useRecurrence").IsChecked.Value && Field<StackPanel>(compact, "recurrenceFields").Visibility == Visibility.Collapsed,
                 "Recurring default preview must be compact and unchecked.");
         } finally { compact.Close(); }
         TaskEditor expanded = new TaskEditor(new TodoItem { Text = "整理研究记录", HasDeadline = false });
         try {
             Field<CheckBox>(expanded, "useRecurrence").IsChecked = true;
-            Descendants(Field<StackPanel>(expanded, "recurrenceFields")).OfType<RadioButton>()
+            Descendants(Field<FrameworkElement>(expanded, "repeatModes")).OfType<RadioButton>()
                 .Single(button => AutomationProperties.GetName(button) == "重复方式：按周").IsChecked = true;
             CheckBox[] days = Field<CheckBox[]>(expanded, "weekDays");
             for (int index = 0; index < days.Length; index++) days[index].IsChecked = index == 1 || index == 5;
             Field<DatePicker>(expanded, "recurrenceStart").SelectedDate = now.Date.AddDays(((int)DayOfWeek.Monday - (int)now.DayOfWeek + 7) % 7);
             RenderRecurringWindow(expanded, "recurring-editor-weekly");
-            Assert(Field<StackPanel>(expanded, "recurrenceFields").Visibility == Visibility.Visible && expanded.Height > compact.Height,
+            Assert(Field<StackPanel>(expanded, "recurrenceFields").Visibility == Visibility.Visible && Field<StackPanel>(expanded, "fields").ActualHeight > compactFieldsHeight,
                 "Enabled recurring preview did not expand.");
         } finally { expanded.Close(); }
         var state = new TodoState(); state.Settings.AutoExpand = false;
@@ -298,20 +302,23 @@ internal static class OffscreenUiTests
         Button[] commands = Descendants(scroll).OfType<Button>().Where(button =>
             AutomationProperties.GetName(button).StartsWith("编辑后续规则：", StringComparison.Ordinal) ||
             AutomationProperties.GetName(button).StartsWith("切换重复规则：", StringComparison.Ordinal) ||
-            AutomationProperties.GetName(button).StartsWith("停止后续重复：", StringComparison.Ordinal)).ToArray();
+            AutomationProperties.GetName(button).StartsWith("更多操作：", StringComparison.Ordinal)).ToArray();
         Assert(commands.Length == 9, name + ": each of three rules must retain all three actions.");
         Button[] row = bottom ? commands.Skip(commands.Length - 3).ToArray() : scroll.ScrollableHeight <= 0 ? commands : commands.Take(3).ToArray();
         Rect viewport = scroll.TransformToAncestor(canvas).TransformBounds(new Rect(scroll.RenderSize));
-        double previousBottom = Double.NegativeInfinity;
+        Assert(commands.Where(b => AutomationProperties.GetName(b).StartsWith("更多操作：", StringComparison.Ordinal))
+            .Count(b => b.ContextMenu != null && b.ContextMenu.Items.OfType<MenuItem>().Any(i => Object.Equals(i.Header, "停止后续重复"))) == 3,
+            name + ": the three stop actions must be available in the overflow menus.");
+        var occupied = new List<Rect>();
         foreach (Button button in row) {
             Rect bounds = button.TransformToAncestor(canvas).TransformBounds(new Rect(button.RenderSize));
-            Assert(bounds.Width > 0 && bounds.Height >= 20 && bounds.Top >= previousBottom - 0.1,
+            Assert(bounds.Width > 0 && bounds.Height >= 20 && !occupied.Any(other => Rect.Intersect(other, bounds).Width > 0.1 && Rect.Intersect(other, bounds).Height > 0.1),
                 name + ": action buttons overlap or collapse.");
-            previousBottom = bounds.Bottom;
+            occupied.Add(bounds);
             Assert(bounds.Left >= viewport.Left - 1 && bounds.Right <= viewport.Right + 1 && bounds.Top >= viewport.Top - 1 && bounds.Bottom <= viewport.Bottom + 1,
                 name + ": top/bottom rule actions were clipped by their scrolling viewport.");
             var presenter = Descendants(button).OfType<ContentPresenter>().Single();
-            Assert(presenter.ActualHeight >= 16 && presenter.ActualWidth > 0 && presenter.Clip == null,
+            Assert(presenter.ActualHeight >= (button.Content is string ? 16 : 12) && presenter.ActualWidth > 0 && presenter.Clip == null,
                 name + ": caption presenter clips its text.");
             Report.AppendLine("  " + name + " " + button.Content + ": y=" + bounds.Y.ToString("0.###", CultureInfo.InvariantCulture) +
                 ", h=" + bounds.Height.ToString("0.###", CultureInfo.InvariantCulture) + ", caption=" + presenter.ActualHeight.ToString("0.###", CultureInfo.InvariantCulture));
@@ -331,7 +338,7 @@ internal static class OffscreenUiTests
 
     private static void ValidateSortPersistence()
     {
-        string isolatedData = Path.Combine(outputDirectory, "isolated-data", "sort-persistence");
+        string isolatedData = Path.Combine(outputDirectory, IsolatedData, "sort-persistence");
         TodoStore store = new TodoStore(isolatedData);
         DateTime now = DateTime.Now;
         TodoState initial = new TodoState(); initial.Settings.AutoExpand = false;
@@ -403,16 +410,38 @@ internal static class OffscreenUiTests
         Assert(texts.Any(t => t.Text == "未完成  " + pending), "Pending section count is incorrect.");
         string summary = "逾期 " + state.Items.Count(t => t.Id == "overdue") + " 项 · 6小时内 " +
             state.Items.Count(t => t.Id == "urgent") + " 项";
-        Assert(window.Panel.AttentionText.Text == summary, "Urgency summary is incorrect.");
-        Assert(Descendants(surface).OfType<Button>().Any(b => (b.Content as string ?? "").Contains("已完成  1")),
+        Assert(window.Panel.AttentionSummary == summary, "Urgency summary is incorrect.");
+        Assert(Descendants(surface).OfType<TextBlock>().Any(b => b.Text == "已完成  1"),
             "Completed section count is incorrect.");
         Report.AppendLine("  typography: normal/completed=15, urgent=19, overdue=21; deadlines=12/13; " + summary);
+    }
+
+    private static void ValidateDecisionDialog()
+    {
+        var confirm = new DecisionDialog("删除待办", "测试任务", "此操作不可撤销。", "删除");
+        try {
+            var buttons = Descendants((DependencyObject)confirm.Content).OfType<Button>().ToArray();
+            Assert(buttons.Length == 2 && buttons.Single(b => b.IsDefault).IsCancel,
+                "A destructive confirmation must use Cancel as the default.");
+        } finally { confirm.Close(); }
     }
 
     private static void ValidateMenuAndCollapsedState(MainWindow window)
     {
         ContextMenu menu = (ContextMenu)Invoke(window, "BuildMenu");
-        MenuItem automatic = menu.Items.OfType<MenuItem>().Single(i => Object.Equals(i.Header, "随截止时间扩大"));
+        MenuItem[] root = menu.Items.OfType<MenuItem>().ToArray();
+        Assert(root.Length == 13 && root.All(i => i.Icon != null && !i.Header.ToString().EndsWith("…") && !i.Header.ToString().EndsWith("...")),
+            "The primary menu needs 13 icon commands without trailing ellipses.");
+        Assert(root.Single(i => Object.Equals(i.Tag, "recurring")).Items.OfType<MenuItem>().Count() == 2 &&
+            root.Single(i => Object.Equals(i.Tag, "data")).Items.OfType<MenuItem>().Count() == 3,
+            "Repeat / data commands left their groups.");
+        MenuItem behavior = menu.Items.OfType<MenuItem>().Single(i => Object.Equals(i.Tag, "panel-behavior"));
+        if (!SystemParameters.HighContrast) {
+            behavior.ApplyTemplate();
+            Assert(behavior.Template.FindName("PART_Popup", behavior) is System.Windows.Controls.Primitives.Popup,
+                "The custom menu template must expose the submenu popup.");
+        }
+        MenuItem automatic = behavior.Items.OfType<MenuItem>().Single(i => Object.Equals(i.Header, "随截止时间扩大"));
         Assert(automatic.IsCheckable && automatic.IsChecked, "Automatic-growth menu is not initially checked.");
         automatic.IsChecked = false;
         automatic.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, automatic));
@@ -443,7 +472,7 @@ internal static class OffscreenUiTests
         // Inject only a fake screen host. Exercise the real controller ->
         // MainWindow.SaveGeometry -> preview session connection without HWNDs.
         var host = new BaselineHost();
-        string dataPath = Path.Combine(outputDirectory, "isolated-data", "baseline-controller");
+        string dataPath = Path.Combine(outputDirectory, IsolatedData, "baseline-controller");
         var state = new TodoState { Settings = new WidgetSettings { Width = 430, Height = 475, Left = 1170, Top = 18 } };
         var window = new MainWindow(new TodoStore(dataPath), state, true, true, null, host);
         try
@@ -508,7 +537,7 @@ internal static class OffscreenUiTests
             Assert(draft.DueDate.Ticks == original.DueDate.Ticks, "Text-only draft changed seconds or subsecond precision.");
             Assert(draft.DueDate.Kind == DateTimeKind.Utc, "Text-only draft changed the UTC deadline kind.");
             Assert(draft.HasTime == original.HasTime, "Text-only draft changed the deadline precision mode.");
-            string isolatedData = Path.Combine(outputDirectory, "isolated-data", "editor-text-only");
+            string isolatedData = Path.Combine(outputDirectory, IsolatedData, "editor-text-only");
             TodoState state = new TodoState(); state.Items.Add(original);
             TodoSession session = new TodoSession(new TodoStore(isolatedData), state, true);
             session.Edit(original.Id, draft);
@@ -541,7 +570,7 @@ internal static class OffscreenUiTests
                 "A real minute edit did not produce the entered local deadline draft.");
             Assert(draft.DueDate.Second == 0 && draft.DueDate.Ticks % TimeSpan.TicksPerSecond == 0,
                 "A changed minute draft should use the minute precision supplied by the editor.");
-            string isolatedData = Path.Combine(outputDirectory, "isolated-data", "editor-minute-edit");
+            string isolatedData = Path.Combine(outputDirectory, IsolatedData, "editor-minute-edit");
             TodoState state = new TodoState(); state.Items.Add(original);
             TodoSession session = new TodoSession(new TodoStore(isolatedData), state, true);
             DateTime before = DateTime.Now;

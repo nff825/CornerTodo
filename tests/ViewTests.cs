@@ -184,7 +184,7 @@ internal static class ViewTests
         state.Settings.Collapsed = true; view.Render(state, Now, false, null);
         Assert(view.Scroll.Visibility == Visibility.Collapsed && view.AddButton.Visibility == Visibility.Collapsed && view.Grip.Visibility == Visibility.Collapsed,
             "Panel collapse did not hide its list and footer controls.");
-        Assert(view.DateText.Text == "逾期 1 项 · 6小时内 1 项" && AutomationProperties.GetName(view.CollapseButton) == "展开面板",
+        Assert(view.DateText.Text.StartsWith("未完成 ") && view.DateText.Text.EndsWith("逾期 1 项 · 6小时内 1 项") && AutomationProperties.GetName(view.CollapseButton) == "展开面板",
             "Collapsed header lost the attention summary or expand action.");
         state.Settings.Collapsed = false; view.UpdateCollapsed(state, Now);
         Assert(view.Scroll.Visibility == Visibility.Visible && view.AddButton.Visibility == Visibility.Visible, "UpdateCollapsed did not restore the panel controls.");
@@ -197,7 +197,7 @@ internal static class ViewTests
         Grid existingRow = Row(view, "urgent");
         view.UpdateHeader(state, Now.AddHours(3), false);
         Assert(Object.ReferenceEquals(existingRow, Row(view, "urgent")), "Updating only the header rebuilt the task list during interaction.");
-        Assert(view.AttentionText.Text == "逾期 2 项 · 6小时内 0 项", "Header-only time refresh projected incorrect counts.");
+        Assert(view.AttentionSummary == "逾期 2 项 · 6小时内 0 项", "Header-only time refresh projected incorrect counts.");
         AppearanceSettings dark = AppearanceSettings.CreateDark(); dark.BackgroundTransparency = 100;
         view.StatusText.Text = "示例操作失败"; view.StatusText.Visibility = Visibility.Visible;
         view.Render(state, Now, false, dark); Grid host = Layout(view, 430, 620);
@@ -273,7 +273,7 @@ internal static class ViewTests
         state.Settings.SortMode = TaskSortMode.Priority; view.Render(state, Now, false, null); Layout(view, 430, 620);
         Assert(Rows(view).First().Tag.Equals("later"), "Priority-first mode did not move a future high-priority task ahead of normal tasks.");
         sort = Descendants(view.List).OfType<Button>().Single(button => AutomationProperties.GetName(button) == "排序方式");
-        Assert(((string)sort.Content).StartsWith("优先级优先", StringComparison.Ordinal), "Sort button does not show the active mode.");
+        Assert(Descendants(sort).OfType<TextBlock>().Any(t => t.Text == "优先级优先"), "Sort button does not show the active mode.");
         Assert(Rows(view).Last().Tag.Equals("done"), "Sort mode moved completed tasks into pending rows.");
     }
 
@@ -316,7 +316,7 @@ internal static class ViewTests
             "Only pending tasks should display time bars.");
         Grid progress = Descendants(Row(view, "half")).OfType<Grid>().Single(grid => Object.Equals(grid.Tag, "time-progress"));
         Assert(Tip(progress).Contains("50%") && Tip(progress).Contains("时间已用"), "Hover text must explain elapsed time.");
-        Assert(!Texts(view).Any(text => text.Text.Contains("%")), "Time percentages should not consume permanent list space.");
+        Assert(Texts(view).Any(text => text.Text == "时间 50%"), "Elapsed time needs an explicit visible label.");
         Border fill = Descendants(progress).OfType<Border>().Single(border => Object.Equals(border.Tag, "time-fill"));
         Assert(Math.Abs(fill.ActualHeight - 3) < 0.1 && Math.Abs(fill.ActualWidth / progress.ActualWidth - 0.5) < 0.01,
             "Time bar must be a thin 3-DIP line showing the elapsed fraction.");
@@ -326,7 +326,7 @@ internal static class ViewTests
             "A full time bar must not mark a task completed.");
         Grid originalHalfRow = Row(view, "half");
         view.UpdateTimes(Now.AddDays(1)); Layout(view, 430, 620);
-        Assert(Object.ReferenceEquals(originalHalfRow, Row(view, "half")) && Tip(progress).Contains("70%"),
+        Assert(Object.ReferenceEquals(originalHalfRow, Row(view, "half")) && Tip(progress).Contains("70%") && Texts(view).Any(t => t.Text == "时间 70%"),
             "Hovered time updates must advance existing controls without rebuilding or reordering rows.");
         view.UpdateTimes(half.DueDate.AddTicks(-1));
         Assert(Tip(progress).Contains("99%"), "Rounding must not report 100% before the actual deadline.");
@@ -356,7 +356,7 @@ internal static class ViewTests
         var row = Row(view, "later");
         Assert(Descendants(row).OfType<TextBlock>().Any(x => x.Text.Contains("未开始")), "Future start missing.");
         var change = Descendants(row).OfType<Button>().Single(x => AutomationProperties.GetName(x).StartsWith("修改完成进度"));
-        Assert(Descendants(change).OfType<TextBlock>().Any(x => x.Text == "0%") &&
+        Assert(Descendants(change).OfType<TextBlock>().Any(x => x.Text == "完成 0%") &&
             change.ActualWidth > 160 && !Descendants(row).OfType<TextBox>().Any(), "The whole completion bar should open a separate editor.");
         Click(change);
         Assert(requests.ProgressId == "later" && requests.ProgressAnchor == change, "Wrong progress task or anchor.");
@@ -439,7 +439,7 @@ internal static class ViewTests
         string tooltip = Tip(rowWithoutDate);
         Assert(tooltip.Contains("未设截止") && !tooltip.Contains("0001") && !tooltip.Contains("9999") && !tooltip.Contains("时间已用"),
             "Undated task tooltip exposed a sentinel date or misleading elapsed percentage.");
-        Assert(view.AttentionText.Text == "逾期 1 项 · 6小时内 1 项", "Undated task incorrectly changed attention statistics.");
+        Assert(view.AttentionSummary == "逾期 1 项 · 6小时内 1 项", "Unexpected summary for undated task: " + view.AttentionSummary);
         view.SetEdgeHidden(true); Layout(view, 48, 152);
         Assert(AutomationProperties.GetName(view.EdgeButton).Contains("未完成 4 项，其中逾期 1 项"),
             "Undated tasks must still count as pending in the edge capsule.");
@@ -501,7 +501,7 @@ internal static class ViewTests
         CheckControlHit(view, Descendants(row).OfType<CheckBox>().Single(), "Completion checkbox");
         var progress = Descendants(row).OfType<Button>().Single(b => AutomationProperties.GetName(b).StartsWith("修改完成进度"));
         CheckControlHit(view, progress, "Progress bar");
-        CheckControlHit(view, Descendants(progress).OfType<TextBlock>().Single(t => t.Text == "63%"), "Percentage");
+        CheckControlHit(view, Descendants(progress).OfType<TextBlock>().Single(t => t.Text == "完成 63%"), "Percentage");
         Assert(!PanelController.CanStartMove(null, view.Surface) && !PanelController.CanStartMove(new Border(), view.Surface),
             "Null and detached targets must not start a panel drag.");
 
@@ -597,10 +597,10 @@ internal static class ViewTests
         Assert(view.Surface.Child == view.Root && view.Surface.Padding.Left == 19, "Reveal did not restore normal panel layout and padding.");
         Assert(Rows(view).Count() == 4 && StateValue(state) == before, "Edge projection changed tasks, their order or settings.");
         TodoState empty = new TodoState(); view.Render(empty, Now, false, null); view.SetEdgeHidden(true); Layout(view, 48, 152);
-        Assert(AutomationProperties.GetName(view.EdgeButton).Contains("未完成 0 项，其中逾期 0 项"), "Empty capsule does not explain its zero state.");
+        Assert(AutomationProperties.GetName(view.EdgeButton).Contains("未完成 0 项") && !AutomationProperties.GetName(view.EdgeButton).Contains("逾期"), "An empty list should only show the pending count.");
         view.SetEdgeHidden(false); view.Render(state, Now, false, null); state.Settings.Collapsed = true;
         view.Render(state, Now, false, null); view.SetEdgeHidden(true); view.SetEdgeHidden(false);
-        Assert(view.Scroll.Visibility == Visibility.Collapsed && view.CollapseButton.Content.ToString() == "⌄", "Edge reveal changed the user's separate manual collapse state.");
+        Assert(view.Scroll.Visibility == Visibility.Collapsed && view.CollapseButton.Content is Viewbox && AutomationProperties.GetName(view.CollapseButton) == "展开面板", "Edge reveal changed the user's separate manual collapse state.");
     }
 
     private static Grid Layout(TodoPanelView view, double width, double height)

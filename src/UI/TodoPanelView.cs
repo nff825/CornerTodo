@@ -6,6 +6,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Documents;
 using System.Windows.Media;
 
 namespace CornerTodo
@@ -40,6 +41,8 @@ namespace CornerTodo
         private readonly TextBlock edgePending;
         private readonly TextBlock edgeOverdue;
         private readonly Border edgeSeparator;
+        private readonly Border edgeArrow = new Border();
+        private readonly Border toolbarSeparator = new Border { Width = 1, Height = 15 };
         private bool edgeHidden;
         internal Button EdgeButton { get; private set; }
         internal Border Surface { get; private set; }
@@ -53,6 +56,10 @@ namespace CornerTodo
         internal Button MoreButton { get; private set; }
         internal TextBlock DateText { get; private set; }
         internal TextBlock AttentionText { get; private set; }
+        internal string AttentionSummary
+        {
+            get { return new TextRange(AttentionText.ContentStart, AttentionText.ContentEnd).Text; }
+        }
         internal TextBlock StatusText { get; private set; }
         internal TextBlock TitleText { get; private set; }
         internal Border ToolbarSurface { get; private set; }
@@ -77,16 +84,17 @@ namespace CornerTodo
             TitleText = Theme.Text("待办清单", 25, Theme.Ink); TitleText.FontWeight = FontWeights.Bold;
             DateText = Theme.Text("", 12, Theme.Muted);
             AttentionText = Theme.Text("", 12, Theme.Muted); AttentionText.Margin = new Thickness(0, 7, 0, 0);
-            titles.Children.Add(TitleText); titles.Children.Add(DateText); titles.Children.Add(AttentionText); Header.Children.Add(titles);
+            titles.Children.Add(TitleText); titles.Children.Add(new Viewbox { Child = DateText, StretchDirection = StretchDirection.DownOnly,
+                HorizontalAlignment = HorizontalAlignment.Left }); titles.Children.Add(AttentionText); Header.Children.Add(titles);
             var toolbar = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Top };
-            CollapseButton = new Button { Content = "⌃", FontSize = 21, Style = Theme.FlatButton(), Width = 34, Height = 32,
+            CollapseButton = new Button { FontSize = 21, Style = Theme.FlatButton(), Width = 34, Height = 32,
                 Padding = new Thickness(5, 1, 5, 1), ToolTip = "收起面板" };
             CollapseButton.Click += delegate { if (actions.ToggleCollapsed != null) actions.ToggleCollapsed(); };
-            MoreButton = new Button { Content = "⋯", FontSize = 22, Style = Theme.FlatButton(), Width = 34, Height = 32,
+            MoreButton = new Button { FontSize = 22, Style = Theme.FlatButton(), Width = 34, Height = 32,
                 Padding = new Thickness(5, 1, 5, 1), ToolTip = "更多" };
             AutomationProperties.SetName(MoreButton, "更多操作");
             MoreButton.Click += delegate { if (actions.ShowMenu != null) actions.ShowMenu(); };
-            toolbar.Children.Add(CollapseButton); toolbar.Children.Add(MoreButton);
+            toolbar.Children.Add(CollapseButton); toolbar.Children.Add(toolbarSeparator); toolbar.Children.Add(MoreButton);
             ToolbarSurface = new Border { Child = toolbar, CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
                 VerticalAlignment = VerticalAlignment.Top };
             Grid.SetColumn(ToolbarSurface, 1); Header.Children.Add(ToolbarSurface);
@@ -122,6 +130,7 @@ namespace CornerTodo
             edgePending.FontWeight = FontWeights.SemiBold; edgePending.Margin = new Thickness(0, 4, 0, 5);
             edgeSeparator = new Border { Height = 1, Margin = new Thickness(4, 2, 4, 7), Background = Palette.Separator };
             edgeOverdue = Theme.Text("逾期 0", 10, Palette.Muted); edgeOverdue.HorizontalAlignment = HorizontalAlignment.Center;
+            edgeContent.Children.Add(edgeArrow);
             edgeContent.Children.Add(edgeLabel); edgeContent.Children.Add(edgePending);
             edgeContent.Children.Add(edgeSeparator); edgeContent.Children.Add(edgeOverdue);
             mini.Visibility = Visibility.Collapsed; edgeContent.Children.Add(mini);
@@ -152,7 +161,7 @@ namespace CornerTodo
             string overdueLabel = "逾期 " + overdue + " 项";
             string urgentLabel = "6小时内 " + urgent + " 项";
             string summary = overdueLabel + " · " + urgentLabel;
-            bool showSummary = appearance.UrgencySummaryMode != HeaderSummaryMode.Hidden;
+            bool showSummary = appearance.UrgencySummaryMode != HeaderSummaryMode.Hidden && state.Items.Count != 0;
             if (appearance.UrgencySummaryMode == HeaderSummaryMode.WhenUrgent) {
                 showSummary = overdue > 0 || urgent > 0;
                 if (overdue == 0) summary = urgentLabel;
@@ -162,22 +171,34 @@ namespace CornerTodo
             TitleText.Visibility = appearance.ShowPanelTitle ? Visibility.Visible : Visibility.Collapsed;
             DateText.Visibility = (collapsed && showSummary) || appearance.ShowTodayDate ? Visibility.Visible : Visibility.Collapsed;
             DateText.Margin = new Thickness(0, appearance.ShowPanelTitle ? 4 : 0, 0, 0);
-            DateText.Text = collapsed && showSummary ? summary : now.ToString("M月d日 · dddd", CultureInfo.GetCultureInfo("zh-CN")) + (preview ? " · 示例" : "");
+            int pending = TodoRules.Pending(state).Count();
+            DateText.Text = collapsed && showSummary ? "未完成 " + pending + " 项 · " + summary : now.ToString("M月d日 · dddd", CultureInfo.GetCultureInfo("zh-CN")) + (preview ? " · 示例" : "");
             AttentionText.Visibility = !collapsed && showSummary ? Visibility.Visible : Visibility.Collapsed;
             AttentionText.Margin = new Thickness(0, appearance.ShowPanelTitle || appearance.ShowTodayDate ? 7 : 0, 0, 0);
-            AttentionText.Text = summary;
-            AttentionText.Foreground = overdue > 0 ? Palette.Warning : urgent > 0 ? Palette.Urgent : Palette.Muted;
-            int pending = TodoRules.Pending(state).Count();
+            if (AutomationProperties.GetName(AttentionText) != summary || AttentionText.Foreground != Palette.Muted) {
+                AutomationProperties.SetName(AttentionText, summary);
+                AttentionText.Foreground = Palette.Muted;
+                AttentionText.Inlines.Clear();
+                if (summary.Contains(overdueLabel))
+                    AttentionText.Inlines.Add(new Run(overdueLabel) { Foreground = overdue > 0 ? Palette.Warning : Palette.Muted });
+                if (summary.Contains(" · ")) AttentionText.Inlines.Add(new Run(" · "));
+                if (summary.Contains(urgentLabel))
+                    AttentionText.Inlines.Add(new Run(urgentLabel) { Foreground = urgent > 0 ? Palette.Urgent : Palette.Muted });
+            }
             edgePending.Text = pending.ToString(CultureInfo.InvariantCulture);
             edgePending.FontSize = pending < 100 ? 24 : pending < 1000 ? 18 : 14;
             edgePending.MaxWidth = 36; edgePending.TextWrapping = TextWrapping.NoWrap;
             edgePending.TextTrimming = TextTrimming.CharacterEllipsis;
-            edgeOverdue.Text = "逾期 " + overdue.ToString(CultureInfo.InvariantCulture);
+            bool urgentOnly = overdue == 0 && urgent > 0;
+            edgeSeparator.Visibility = edgeOverdue.Visibility = showSummary ? Visibility.Visible : Visibility.Collapsed;
+            edgeOverdue.Text = urgentOnly ? "临期 " + urgent : "逾期 " + overdue;
             edgeOverdue.Foreground = overdue > 0 ? Palette.Warning : urgent > 0 ? Palette.Urgent : Palette.Muted;
-            string edgeSummary = "未完成 " + pending + " 项，其中逾期 " + overdue + " 项；点击展开待办";
+            string edgeSummary = "未完成 " + pending + " 项";
+            if (showSummary) edgeSummary += "，其中" + (urgentOnly ? urgentLabel : overdueLabel);
+            edgeSummary += "，点击展开待办";
             bool showOverview = collapsed && state.Settings.QuadrantOverview;
             TitleText.Text = showOverview ? "四象限进度" : "待办清单";
-            if (showOverview && showSummary) DateText.Text = "未完成 " + pending + " 项 · " + overdueLabel;
+            if (showOverview && showSummary) DateText.Text = "跟踪中 " + TodoRules.Pending(state).Count(x => x.Progress.HasValue) + " 项 · " + summary;
             mini.Visibility = state.Settings.QuadrantOverview ? Visibility.Visible : Visibility.Collapsed;
             if (state.Settings.QuadrantOverview)
                 edgeSummary += "\n" + ProgressView.Overview(overview, mini, state, now, Palette, openList);
@@ -209,6 +230,9 @@ namespace CornerTodo
             DateText.Foreground = Palette.Muted;
             StatusText.Foreground = Palette.Warning;
             CollapseButton.Style = MoreButton.Style = Palette.ButtonStyle;
+            toolbarSeparator.Background = Palette.Separator;
+            MoreButton.Content = MenuDesign.Icon("more", Palette.Accent, 19);
+            edgeArrow.Child = MenuDesign.Icon("left", Palette.Accent, 14);
             AddButton.Style = Palette.ActionButtonStyle;
             ToolbarSurface.Background = Palette.ToolbarBackground;
             ToolbarSurface.BorderBrush = Palette.ToolbarBorder;
@@ -230,7 +254,12 @@ namespace CornerTodo
             string sizeHint = enlarged ? "本轮自动扩大期间使用手动大小，关闭「随截止时间扩大」可调整常态大小" : "调整常态大小";
             Grip.ToolTip = "向左上拖动可缩小，左边缘保持不动。" + sizeHint;
             LeftGrip.ToolTip = "向右上拖动可缩小，右边缘保持不动。" + sizeHint;
-            CollapseButton.Content = collapsed ? "⌄" : "⌃"; CollapseButton.ToolTip = collapsed ? "展开面板" : "收起面板";
+            if (CollapseButton.Tag == null || (bool)CollapseButton.Tag != collapsed || CollapseButton.Foreground != Palette.Accent) {
+                CollapseButton.Foreground = Palette.Accent;
+                CollapseButton.Tag = collapsed;
+                CollapseButton.Content = MenuDesign.Icon(collapsed ? "down" : "up", Palette.Accent, 19);
+            }
+            CollapseButton.ToolTip = collapsed ? "展开面板" : "收起面板";
             AutomationProperties.SetName(CollapseButton, collapsed ? "展开面板" : "收起面板");
         }
     }

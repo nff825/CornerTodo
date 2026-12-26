@@ -15,7 +15,10 @@ namespace CornerTodo
         private readonly TextBox taskText;
         private readonly CheckBox useDeadline;
         private readonly StackPanel deadlineFields;
-        private readonly TextBlock noDeadlineHint;
+        private readonly Grid dateRows = new Grid();
+        private readonly UniformGrid repeatModes = new UniformGrid { Columns = 4 };
+        private readonly StackPanel fields = new StackPanel { VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 6, 0) };
+        private readonly Grid details = new Grid();
         private readonly DraftDatePicker date;
         private readonly CheckBox useTime;
         private readonly ComboBox hour;
@@ -40,7 +43,6 @@ namespace CornerTodo
         private readonly TextBlock error;
         private readonly TodoItem original;
         private readonly Func<TaskDraft, bool> saveDraft;
-        private readonly double fullEditorHeight;
         private readonly CheckBox useRecurrence;
         private readonly StackPanel recurrenceFields;
         private RecurrenceFrequency recurrenceFrequency;
@@ -57,11 +59,12 @@ namespace CornerTodo
         private readonly ComboBox monthDay;
         private readonly DraftDatePicker recurrenceStart;
         private readonly FrameworkElement recurrenceStartRow;
-        private readonly TextBlock recurrenceSummary;
+        private readonly TextBlock recurrenceSummary, upcomingCaption;
+        private bool stackUpcoming;
         private readonly TextBlock previewGeneration, previewDeadline, previewReminder;
         private readonly StackPanel nextPlan;
         private readonly Border recurrencePreview;
-        private readonly TextBlock deadlineHint;
+        private readonly TextBlock shortMonthHint;
         private readonly bool editingRule;
         private readonly Button recoverRecurrence;
         public TaskDraft Result { get; private set; }
@@ -118,45 +121,48 @@ namespace CornerTodo
             editingRule = initialRecurrence != null;
             Title = editingRule ? "修改后续重复规则" : item == null ? "添加待办" : "编辑待办";
             bool showNotes = focusNotes || (item != null && !String.IsNullOrEmpty(item.Notes));
-            fullEditorHeight = (showNotes ? 690 : 535) + (allowRecurrence ? 36 : 26) + 40 + 112 + 32;
-            Width = 460; Height = fullEditorHeight - (item != null && !item.HasDeadline ? 85 : 0);
+            Width = 460; Height = 540;
             MinWidth = 320; MinHeight = 300;
             ResizeMode = ResizeMode.NoResize;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             ShowInTaskbar = false;
             Background = Theme.Brush("#F4F9FB");
             Foreground = Theme.Ink;
-            FontFamily = new FontFamily("Microsoft YaHei UI"); FontSize = 14;
+            FontFamily = new FontFamily("Microsoft YaHei UI"); FontSize = 13;
             UseLayoutRounding = true; SnapsToDevicePixels = true;
-            var root = new Grid { Margin = new Thickness(25, 18, 25, 20) };
+            var root = new Grid { Margin = new Thickness(16, 12, 16, 12) };
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            EditorStyles.Apply(root);
             Content = root;
-            var heading = Theme.Text(Title, 23, Theme.Ink); heading.FontWeight = FontWeights.SemiBold;
+            var heading = Theme.Text(Title, 21, Theme.Ink); heading.Margin = new Thickness(0, 0, 0, 9); heading.FontWeight = FontWeights.SemiBold;
             Add(root, heading, 0);
-            var fields = new StackPanel { Margin = new Thickness(0, 0, 6, 4) };
             var scroll = new ScrollViewer { Content = fields, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Margin = new Thickness(0, 0, -6, 0),
                 PanningMode = PanningMode.VerticalOnly, Style = Theme.PanelScrollViewer(), Foreground = Theme.Muted };
             AutomationProperties.SetName(scroll, "待办编辑内容"); Add(root, scroll, 1);
-            var label = Theme.Text("事项", 13, Theme.Muted); label.Margin = new Thickness(0, 14, 0, 7); fields.Children.Add(label);
-            taskText = new TextBox { Text = item == null ? "" : item.Text, Height = 76, AcceptsReturn = true,
+            var schedule = EditorSection(fields);
+            taskText = new TextBox { Text = item == null ? "" : item.Text, Height = 54, AcceptsReturn = true,
                 TextWrapping = TextWrapping.Wrap, MaxLength = 500, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                Padding = new Thickness(10, 8, 10, 8), Background = Brushes.White, BorderBrush = Theme.Brush("#BDD0D8"), FontSize = 15 };
-            AutomationProperties.SetName(taskText, "待办事项"); fields.Children.Add(taskText);
-            SetupStart(fields, item);
-            useDeadline = new CheckBox { Content = "设置截止日期", IsChecked = item == null || item.HasDeadline,
-                Foreground = Theme.Ink, Margin = new Thickness(0, 16, 0, 7) };
-            AutomationProperties.SetName(useDeadline, "设置截止日期"); fields.Children.Add(useDeadline);
-            noDeadlineHint = Theme.Text("未设截止，可随时补充", 12, Theme.Muted);
-            AutomationProperties.SetName(noDeadlineHint, "无截止日期说明"); fields.Children.Add(noDeadlineHint);
-            deadlineFields = new StackPanel();
-            AutomationProperties.SetName(deadlineFields, "截止日期与时刻设置"); fields.Children.Add(deadlineFields);
-            date = new DraftDatePicker { SelectedDate = displayedDue.Date,
-                SelectedDateFormat = DatePickerFormat.Long, FontSize = 14, Padding = new Thickness(5),
-                Language = System.Windows.Markup.XmlLanguage.GetLanguage("zh-CN") };
+                Padding = new Thickness(9, 6, 9, 6), Background = Brushes.White, BorderBrush = Theme.Brush("#BDD0D8"), FontSize = 14 };
+            var prompt = Theme.Text("输入待办事项", 14, Theme.Muted);
+            prompt.Margin = new Thickness(11, 8, 0, 0); prompt.IsHitTestVisible = false;
+            prompt.Visibility = taskText.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            taskText.TextChanged += delegate { prompt.Visibility = taskText.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed; };
+            var subject = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            AutomationProperties.SetName(taskText, "待办事项");
+            subject.Children.Add(taskText); subject.Children.Add(prompt); schedule.Children.Add(subject);
+            dateRows.ColumnDefinitions.Add(new ColumnDefinition()); dateRows.ColumnDefinitions.Add(new ColumnDefinition());
+            dateRows.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            dateRows.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            schedule.Children.Add(dateRows);
+            SetupStart(item);
+            useDeadline = PlanOption("设置截止日期", item == null || item.HasDeadline);
+            deadlineFields = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetName(deadlineFields, "截止日期与时刻设置");
+            date = DateEntry(displayedDue.Date, "截止日期");
             ordinaryDeadline = date.SelectedDate;
             date.SelectedDateChanged += delegate {
                 if (!changingDeadline) {
@@ -165,40 +171,32 @@ namespace CornerTodo
                 }
                 UpdateRecurrenceFields();
             };
-            AutomationProperties.SetName(date, "截止日期"); deadlineFields.Children.Add(date);
-            var timeRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 0) };
-            useTime = new CheckBox { Content = "设置具体时刻", IsChecked = item != null && item.HasDeadline && item.HasTime, VerticalAlignment = VerticalAlignment.Center };
-            AutomationProperties.SetName(useTime, "设置具体时刻");
+            useTime = PlanOption("时刻", item != null && item.HasDeadline && item.HasTime, "设置具体时刻");
             hour = TimePart(24, item != null && item.HasDeadline && item.HasTime ? displayedDue.Hour : 18, "截止小时，24小时制");
             minute = TimePart(60, item != null && item.HasDeadline && item.HasTime ? displayedDue.Minute : 0, "截止分钟");
-            hour.Margin = new Thickness(14, 0, 0, 0);
+            AddDateRow(useDeadline, date, deadlineFields, useTime, hour, minute);
             hour.IsEnabled = minute.IsEnabled = useTime.IsChecked == true;
             useTime.Checked += delegate { hour.IsEnabled = minute.IsEnabled = true; UpdateReminderAvailability(); };
             useTime.Unchecked += delegate { hour.IsEnabled = minute.IsEnabled = false; UpdateReminderAvailability(); };
-            var separator = Theme.Text(":", 15, Theme.Ink); separator.Width = 14;
-            separator.TextAlignment = TextAlignment.Center; separator.VerticalAlignment = VerticalAlignment.Center;
-            timeRow.Children.Add(useTime); timeRow.Children.Add(hour); timeRow.Children.Add(separator); timeRow.Children.Add(minute);
-            deadlineFields.Children.Add(timeRow);
             useDeadline.Checked += delegate { UpdateDeadlineFields(); };
             useDeadline.Unchecked += delegate { UpdateDeadlineFields(); };
             UpdateDeadlineFields();
-            useReminder = new CheckBox { Content = "提醒我", IsChecked = item != null && item.ReminderEnabled && item.HasDeadline && item.HasTime,
-                Margin = new Thickness(0, 14, 0, 6), Foreground = Theme.Ink };
-            AutomationProperties.SetName(useReminder, "提醒我"); fields.Children.Add(useReminder);
-            reminderAvailability = Theme.Text("请先设置截止日期和具体时刻。", 11, Theme.Muted);
-            AutomationProperties.SetName(reminderAvailability, "提醒启用说明"); fields.Children.Add(reminderAvailability);
-            reminderFields = new StackPanel { Margin = new Thickness(12, 0, 0, 0) };
-            AutomationProperties.SetName(reminderFields, "提醒提前时长设置"); fields.Children.Add(reminderFields);
+            useReminder = PlanOption("提醒我", item != null && item.ReminderEnabled && item.HasDeadline && item.HasTime);
+            reminderAvailability = Theme.Text("需设置截止时刻", 12, Theme.Muted);
+            AutomationProperties.SetName(reminderAvailability, "提醒启用说明");
+            reminderFields = new StackPanel();
+            AutomationProperties.SetName(reminderFields, "提醒提前时长设置");
+            var reminderOptions = new StackPanel();
+            reminderOptions.Children.Add(reminderAvailability); reminderOptions.Children.Add(reminderFields);
+            schedule.Children.Add(EditorLine(useReminder, reminderOptions, 350));
             int lead = item != null && item.ReminderEnabled ? Math.Max(0, Math.Min(ReminderRules.MaxMinutes, item.ReminderMinutesBefore)) : 15;
-            var reminderParts = new WrapPanel { Margin = new Thickness(0, 2, 0, 3) };
-            var before = Theme.Text("提前", 12, Theme.Muted); before.Margin = new Thickness(0, 6, 8, 0); reminderParts.Children.Add(before);
+            var reminderParts = new WrapPanel();
+            var before = Theme.Text("提前", 12, Theme.Muted); before.Margin = new Thickness(0, 6, 5, 0); reminderParts.Children.Add(before);
             reminderDays = ReminderPart(ReminderRules.MaxDays, lead / 1440, "提醒提前天数", false);
             reminderHours = ReminderPart(23, (lead % 1440) / 60, "提醒提前小时数", true);
             reminderMinutes = ReminderPart(59, lead % 60, "提醒提前分钟数", true);
             AddReminderPart(reminderParts, reminderDays, "天"); AddReminderPart(reminderParts, reminderHours, "小时"); AddReminderPart(reminderParts, reminderMinutes, "分钟");
             reminderFields.Children.Add(reminderParts);
-            var reminderHint = Theme.Text("可点选或输入；全部为0时，到期提醒。", 11, Theme.Muted);
-            reminderHint.Margin = new Thickness(0, 2, 0, 4); reminderFields.Children.Add(reminderHint);
             reminderSummary = Theme.Text("", 12, Theme.Accent); reminderSummary.Margin = new Thickness(0, 0, 0, 3);
             AutomationProperties.SetName(reminderSummary, "提醒时间预览"); reminderFields.Children.Add(reminderSummary);
             useReminder.Checked += delegate { UpdateReminderFields(); };
@@ -210,20 +208,20 @@ namespace CornerTodo
             date.SelectedDateChanged += delegate { UpdateReminderPreview(); };
             date.AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler(delegate { UpdateReminderPreview(); }));
             UpdateReminderAvailability();
-            SetupProgress(fields, item);
-            useRecurrence = new CheckBox { Content = "重复任务", IsChecked = initialRecurrence != null,
-                Margin = new Thickness(0, 15, 0, 6), Visibility = allowRecurrence ? Visibility.Visible : Visibility.Collapsed,
-                IsEnabled = true };
-            AutomationProperties.SetName(useRecurrence, "重复任务"); fields.Children.Add(useRecurrence);
+            useRecurrence = PlanOption("重复任务", initialRecurrence != null);
+            useRecurrence.Visibility = allowRecurrence ? Visibility.Visible : Visibility.Collapsed;
+            if (allowRecurrence) schedule.Children.Add(Separator());
+            var repeatLine = EditorLine(useRecurrence, repeatModes, 350);
+            if (!allowRecurrence) repeatLine.Visibility = Visibility.Collapsed;
+            schedule.Children.Add(repeatLine);
             if (editingRule) useRecurrence.ToolTip = "取消后保存会要求确认停止后续重复，已有事项保留。";
             if (!allowRecurrence) {
                 var originHint = Theme.Text("仅编辑本次事项，不改变后续重复规则。", 12, Theme.Muted);
-                originHint.Margin = new Thickness(0, 14, 0, 0); fields.Children.Add(originHint);
+                originHint.Margin = new Thickness(0, 4, 0, 0); schedule.Children.Add(originHint);
             }
-            recurrenceFields = new StackPanel { Margin = new Thickness(12, 0, 0, 0) };
-            AutomationProperties.SetName(recurrenceFields, "重复任务设置"); fields.Children.Add(recurrenceFields);
+            recurrenceFields = new StackPanel();
+            AutomationProperties.SetName(recurrenceFields, "重复任务设置"); schedule.Children.Add(recurrenceFields);
             recurrenceFrequency = initialRecurrence == null ? RecurrenceFrequency.Daily : initialRecurrence.Frequency;
-            var modes = new UniformGrid { Columns = 4 };
             var modeStyle = Theme.SegmentedOption();
             string[] modeNames = { "按天", "按周", "按月", "指定日期" };
             for (int index = 0; index < modeNames.Length; index++) {
@@ -236,10 +234,8 @@ namespace CornerTodo
                     MoveDeadlineAnchor(ActiveStart(), true);
                     UpdateRecurrenceFields();
                 };
-                modes.Children.Add(option);
+                repeatModes.Children.Add(option);
             }
-            var modeLabel = Theme.Text("重复方式", 12, Theme.Muted); modeLabel.Margin = new Thickness(0, 3, 0, 4);
-            recurrenceFields.Children.Add(modeLabel); recurrenceFields.Children.Add(modes);
             SetupWorkdays(initialRecurrence);
             var interval = new StackPanel { Orientation = Orientation.Horizontal };
             var every = Theme.Text("每", 13, Theme.Ink); every.VerticalAlignment = VerticalAlignment.Center; interval.Children.Add(every);
@@ -272,13 +268,14 @@ namespace CornerTodo
             monthDay.SelectedIndex = initialRecurrence == null ? DateTime.Today.Day - 1 : initialRecurrence.UseLastDay ? 31 : initialRecurrence.DayOfMonth - 1;
             AutomationProperties.SetName(monthDay, "每月生成日期");
             monthDayRow.Children.Add(RecurrenceField("生成日期", monthDay));
-            var shortMonthHint = Theme.Text("短月按当月最后一天生成，下月仍按原定日期。", 11, Theme.Muted);
+            shortMonthHint = Theme.Text("短月按当月最后一天生成，下月仍按原定日期。", 11, Theme.Muted);
             shortMonthHint.Margin = new Thickness(0, 3, 0, 6); monthDayRow.Children.Add(shortMonthHint);
             recurrenceFields.Children.Add(monthDayRow);
-            recurrenceStart = new DraftDatePicker { SelectedDate = initialRecurrence == null ? DateTime.Today : initialRecurrence.StartDate,
-                SelectedDateFormat = DatePickerFormat.Long, Padding = new Thickness(5), Language = System.Windows.Markup.XmlLanguage.GetLanguage("zh-CN") };
-            AutomationProperties.SetName(recurrenceStart, "重复开始日期");
-            recurrenceStartRow = RecurrenceField("开始日期", recurrenceStart); recurrenceFields.Children.Add(recurrenceStartRow);
+            recurrenceStart = DateEntry(initialRecurrence == null ? DateTime.Today : initialRecurrence.StartDate, "重复开始日期");
+            recurrenceStart.HorizontalAlignment = HorizontalAlignment.Left;
+            recurrenceStart.Width = 134;
+            recurrenceStart.ToolTip = "从此日期起按规则寻找下一个符合条件的重复日期。";
+            recurrenceStartRow = RecurrenceField("规则生效日", recurrenceStart); recurrenceFields.Children.Add(recurrenceStartRow);
             var dates = initialRecurrence == null ? null : initialRecurrence.SelectedDates;
             firstSelectedDate = dates != null && dates.Count > 0 ? (DateTime?)dates[0] : null;
             deadlineAnchor = ActiveStart();
@@ -289,19 +286,26 @@ namespace CornerTodo
             recurrenceSummary = Theme.Text("", 11, Theme.Muted);
             AutomationProperties.SetName(recurrenceSummary, "接下来三次预览");
             var previewBody = new StackPanel();
-            var previewHeading = Theme.Text("下次计划", 13, Theme.Ink);
-            previewHeading.FontWeight = FontWeights.SemiBold;
-            previewBody.Children.Add(previewHeading);
-            nextPlan = new StackPanel { Margin = new Thickness(0, 3, 0, 5) };
-            previewGeneration = PlanRow(nextPlan, "生成日期");
-            previewDeadline = PlanRow(nextPlan, "截止时间");
-            previewReminder = PlanRow(nextPlan, "提醒时间");
-            previewBody.Children.Add(nextPlan); previewBody.Children.Add(recurrenceSummary);
+            previewBody.SizeChanged += delegate {
+                bool narrow = previewBody.ActualWidth < 330;
+                if (stackUpcoming == narrow) return;
+                stackUpcoming = narrow;
+                UpdateReminderPreview();
+            };
+            nextPlan = new StackPanel();
+            var planTimes = new WrapPanel();
+            previewGeneration = PlanValue(planTimes, "下次生成日期", Theme.Ink);
+            previewGeneration.FontWeight = FontWeights.SemiBold;
+            previewDeadline = PlanValue(planTimes, "下次截止时间", Theme.Ink);
+            previewReminder = PlanValue(planTimes, "下次提醒时间", Theme.Accent);
+            nextPlan.Children.Add(EditorLine(Theme.Text("下次生成", 12, Theme.Muted), planTimes, 0, 66, 21));
+            var upcoming = new DockPanel();
+            upcomingCaption = Theme.Text("", 11, Theme.Muted); upcomingCaption.Width = 66;
+            upcoming.Children.Add(upcomingCaption); upcoming.Children.Add(recurrenceSummary);
+            previewBody.Children.Add(nextPlan); previewBody.Children.Add(upcoming);
             recurrencePreview = new Border { Background = Theme.Brush("#E7F2F4"), CornerRadius = new CornerRadius(5),
-                Padding = new Thickness(9, 6, 9, 6), Margin = new Thickness(0, 3, 0, 4), Child = previewBody };
+                Padding = new Thickness(9, 6, 9, 6), Margin = new Thickness(0, 6, 0, 2), Child = previewBody };
             recurrenceFields.Children.Add(recurrencePreview);
-            deadlineHint = Theme.Text("", 11, Theme.Muted);
-            recurrenceFields.Children.Add(deadlineHint);
             useRecurrence.Checked += delegate {
                 if (savedRecurringDeadline.HasValue) SetDisplayedDeadline(savedRecurringDeadline);
                 MoveDeadlineAnchor(ActiveStart(), false); UpdateRecurrenceFields();
@@ -323,8 +327,9 @@ namespace CornerTodo
             recurrenceStart.AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler(delegate {
                 if (useRecurrence.IsChecked == true && recurrenceFrequency != RecurrenceFrequency.SelectedDates) UpdateRecurrenceFields();
             }));
+            var status = EditorSection(fields);
+            SetupProgress(status, item);
             UpdateRecurrenceFields();
-            var priorityLabel = Theme.Text("优先级", 13, Theme.Muted); priorityLabel.Margin = new Thickness(0, 16, 0, 7); fields.Children.Add(priorityLabel);
             var priorities = new Grid();
             for (int i = 0; i < 3; i++) priorities.ColumnDefinitions.Add(new ColumnDefinition());
             Style priorityStyle = Theme.SegmentedOption();
@@ -337,35 +342,32 @@ namespace CornerTodo
             highPriority.IsChecked = selectedPriority == TaskPriority.High;
             lowPriority.IsChecked = selectedPriority == TaskPriority.Low;
             normalPriority.IsChecked = !highPriority.IsChecked.Value && !lowPriority.IsChecked.Value;
-            fields.Children.Add(priorities);
-
-            var importanceContent = new StackPanel();
-            important = new CheckBox { Content = "标为重要", IsChecked = item != null && item.IsImportant,
-                Foreground = Theme.Ink, FontWeight = FontWeights.SemiBold, FontSize = 14 };
-            AutomationProperties.SetName(important, "标为重要"); importanceContent.Children.Add(important);
-            var importanceHint = Theme.Text("用于四象限分类，紧急程度按截止时间判断。", 11, Theme.Muted);
-            importanceHint.Margin = new Thickness(22, 5, 0, 0); importanceContent.Children.Add(importanceHint);
-            var importanceCard = new Border { Child = importanceContent, Padding = new Thickness(12, 10, 12, 10),
-                Margin = new Thickness(0, 14, 0, 0), CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1),
-                BorderBrush = Theme.Brush("#A5D3D6"), Background = Theme.Brush("#E9F5F6") };
-            fields.Children.Add(importanceCard);
-
-            notes = new TextBox { Text = item == null ? "" : item.Notes ?? "", Height = 120, AcceptsReturn = true,
+            status.Children.Add(EditorLine(Theme.Text("优先级", 13, Theme.Muted), priorities));
+            important = PlanOption("标为重要", item != null && item.IsImportant);
+            important.ToolTip = "用于四象限分类，紧急程度按截止时间判断。";
+            notes = new TextBox { Text = item == null ? "" : item.Notes ?? "", Height = 80, AcceptsReturn = true,
                 TextWrapping = TextWrapping.Wrap, MaxLength = TodoRules.MaxNotesLength, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 Padding = new Thickness(10, 8, 10, 8), Background = Brushes.White, BorderBrush = Theme.Brush("#BDD0D8"), FontSize = 14,
                 Margin = new Thickness(0, 8, 0, 0) };
             AutomationProperties.SetName(notes, "备注，选填");
-            notesCount = Theme.Text("", 11, Theme.Muted); notesCount.Margin = new Thickness(0, 6, 0, 0);
+            notesCount = Theme.Text("", 11, Theme.Muted);
+            notesCount.Margin = new Thickness(8, 0, 0, 0); notesCount.VerticalAlignment = VerticalAlignment.Center;
             AutomationProperties.SetName(notesCount, "备注字数");
-            var notesContent = new StackPanel(); notesContent.Children.Add(notes); notesContent.Children.Add(notesCount);
-            notesSection = new Expander { Header = "备注（选填）", Content = notesContent, IsExpanded = showNotes,
-                Margin = new Thickness(0, 18, 0, 0), Foreground = Theme.Ink, FontSize = 13 };
-            AutomationProperties.SetName(notesSection, "展开或收起备注"); fields.Children.Add(notesSection);
+            var notesTitle = new StackPanel { Orientation = Orientation.Horizontal };
+            var notesLabel = Theme.Text("备注", 13, Theme.Ink); notesLabel.FontWeight = FontWeights.SemiBold;
+            notesTitle.Children.Add(notesLabel); notesTitle.Children.Add(notesCount);
+            notesSection = new Expander { Header = notesTitle, Content = notes, IsExpanded = showNotes, Foreground = Theme.Ink, FontSize = 13 };
+            AutomationProperties.SetName(notesSection, "展开或收起备注");
             notes.TextChanged += delegate { UpdateNotesCount(); }; UpdateNotesCount();
 
             fileLinksEditor = new FileLinksEditor(item == null ? null : item.FileLinks,
                 fileLinkService ?? new WindowsFileLinkService(), delegate { return this; });
-            fields.Children.Add(fileLinksEditor);
+            details.ColumnDefinitions.Add(new ColumnDefinition()); details.ColumnDefinitions.Add(new ColumnDefinition());
+            details.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            details.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            if (!SystemParameters.HighContrast) fileLinksEditor.SetResourceReference(FrameworkElement.StyleProperty, typeof(Expander));
+            details.Children.Add(notesSection); details.Children.Add(fileLinksEditor);
+            EditorSection(fields).Children.Add(details);
             AllowDrop = true;
             PreviewDragEnter += PreviewFileDrag;
             PreviewDragOver += PreviewFileDrag;
@@ -377,20 +379,18 @@ namespace CornerTodo
                 args.Effects = effect != DragDropEffects.None && fileLinksEditor.DropFiles(args.Data) ? effect : DragDropEffects.None;
                 fileLinksEditor.FinishDrag();
             };
-            fileLinksEditor.Expanded += delegate { UpdateEditorHeight(); };
-            fileLinksEditor.Collapsed += delegate { UpdateEditorHeight(); };
-            fileLinksEditor.LinksChanged += delegate { UpdateEditorHeight(); };
-            UpdateEditorHeight();
-
-            var quadrantRow = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
+            notesSection.Expanded += ArrangeDetails; notesSection.Collapsed += ArrangeDetails;
+            fileLinksEditor.Expanded += ArrangeDetails; fileLinksEditor.Collapsed += ArrangeDetails;
+            ArrangeDetails(null, null);
+            var quadrantRow = new WrapPanel { HorizontalAlignment = HorizontalAlignment.Right };
             var quadrantLabel = Theme.Text(item != null && item.IsCompleted && item.CompletedAt.HasValue ?
-                "按完成时的紧急程度归类" : "归类预览", 12, Theme.Muted);
+                "完成时归类" : "四象限", 12, Theme.Muted);
             quadrantLabel.Margin = new Thickness(0, 5, 12, 4); quadrantRow.Children.Add(quadrantLabel);
             quadrantPreview = Theme.Text("", 12, Theme.Accent); quadrantPreview.FontWeight = FontWeights.SemiBold;
             AutomationProperties.SetName(quadrantPreview, "四象限归类预览");
             var quadrantBadge = new Border { Child = quadrantPreview, CornerRadius = new CornerRadius(5),
                 Padding = new Thickness(9, 5, 9, 5), Background = Theme.Brush("#E0F0F2") };
-            quadrantRow.Children.Add(quadrantBadge); fields.Children.Add(quadrantRow);
+            quadrantRow.Children.Add(quadrantBadge); status.Children.Add(EditorLine(important, quadrantRow));
             important.Checked += delegate { UpdateQuadrantPreview(); };
             important.Unchecked += delegate { UpdateQuadrantPreview(); };
             useDeadline.Checked += delegate { UpdateQuadrantPreview(); };
@@ -406,6 +406,9 @@ namespace CornerTodo
             UpdateQuadrantPreview();
 
             error = Theme.Text("", 12, Theme.Warning); error.Margin = new Thickness(0, 8, 0, 0);
+            var hideEmpty = new Trigger { Property = TextBlock.TextProperty, Value = "" };
+            hideEmpty.Setters.Add(new Setter(VisibilityProperty, Visibility.Collapsed));
+            var errorStyle = new Style(typeof(TextBlock)); errorStyle.Triggers.Add(hideEmpty); error.Style = errorStyle;
             AutomationProperties.SetName(error, "待办编辑错误提示");
             WatchDateError(date, "请选择有效的截止日期。");
             WatchDateError(plannedDate, "请选择有效的计划开始日期。");
@@ -425,15 +428,21 @@ namespace CornerTodo
             var errorScroll = new ScrollViewer { Content = errorArea, MaxHeight = 120,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
             AutomationProperties.SetName(errorScroll, "待办保存错误详情"); Add(root, errorScroll, 2);
-            var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
-                Margin = new Thickness(0, 12, 0, 0) };
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var actionBar = new DockPanel { Margin = new Thickness(0, 9, 0, 0) };
+            DockPanel.SetDock(actions, Dock.Right); actionBar.Children.Add(actions);
+            var saveHint = Theme.Text("Ctrl + Enter 保存", 11, Theme.Muted);
+            saveHint.VerticalAlignment = VerticalAlignment.Center; actionBar.Children.Add(saveHint);
             var cancel = new Button { Content = "取消", MinWidth = 70, Style = Theme.FlatButton(), IsCancel = true };
             var save = new Button { Content = "保存", MinWidth = 78, Margin = new Thickness(10, 0, 0, 0),
                 Padding = new Thickness(16, 8, 16, 8), Style = Theme.PrimaryButton() };
             cancel.Click += delegate { DialogResult = false; };
             save.Click += delegate { Save(); };
             AutomationProperties.SetName(cancel, "取消编辑待办"); AutomationProperties.SetName(save, "保存待办");
-            actions.Children.Add(cancel); actions.Children.Add(save); Add(root, actions, 3);
+            actions.Children.Add(cancel); actions.Children.Add(save); Add(root, actionBar, 3);
+            fields.Measure(new Size(Width - 42, Double.PositiveInfinity));
+            Height = Math.Min(MaxHeight, fields.DesiredSize.Height + 140);
+            fields.SizeChanged += delegate { UpdateEditorHeight(); };
             TextBox initialFocus = focusNotes ? notes : taskText;
             FocusManager.SetFocusedElement(this, initialFocus);
             Loaded += delegate {
@@ -455,10 +464,55 @@ namespace CornerTodo
 
         private static void Add(Grid grid, UIElement element, int row) { Grid.SetRow(element, row); grid.Children.Add(element); }
 
+        private static StackPanel EditorSection(Panel parent)
+        {
+            var body = new StackPanel();
+            parent.Children.Add(new Border { Child = body, Background = Brushes.White, BorderBrush = Theme.Brush("#CEDFE6"),
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7), Padding = new Thickness(10, 8, 10, 8),
+                Margin = new Thickness(0, parent.Children.Count > 0 ? 10 : 0, 0, 0) });
+            return body;
+        }
+
+        private static Border Separator()
+        {
+            return new Border { Height = 1, Background = Theme.Brush("#DFE9ED"), Margin = new Thickness(0, 6, 0, 6) };
+        }
+
+        // Use two rows when a fixed-size picker cannot fit to the right of its caption.
+        private static Grid EditorLine(FrameworkElement label, FrameworkElement field, double wrapAt = 0,
+            double labelWidth = 106, double height = 36)
+        {
+            var row = new Grid { MinHeight = height, Margin = new Thickness(0, 1, 0, 1) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(labelWidth) });
+            row.ColumnDefinitions.Add(new ColumnDefinition());
+            row.RowDefinitions.Add(new RowDefinition());
+            row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            label.VerticalAlignment = field.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetColumn(field, 1);
+            row.Children.Add(label); row.Children.Add(field);
+            if (wrapAt > 0) row.SizeChanged += delegate {
+                bool wrap = row.ActualWidth < wrapAt;
+                Grid.SetColumn(field, wrap ? 0 : 1); Grid.SetColumnSpan(field, wrap ? 2 : 1);
+                Grid.SetRow(field, wrap ? 1 : 0);
+                field.Margin = wrap ? new Thickness(0, 6, 0, 1) : new Thickness(0);
+            };
+            return row;
+        }
+
+        private void ArrangeDetails(object sender, RoutedEventArgs e)
+        {
+            bool together = !notesSection.IsExpanded && !fileLinksEditor.IsExpanded;
+            Grid.SetColumnSpan(notesSection, together ? 1 : 2);
+            Grid.SetColumnSpan(fileLinksEditor, together ? 1 : 2);
+            Grid.SetColumn(fileLinksEditor, together ? 1 : 0); Grid.SetRow(fileLinksEditor, together ? 0 : 1);
+            fileLinksEditor.Margin = together ? new Thickness(0) : new Thickness(0, 8, 0, 0);
+            UpdateNotesCount();
+        }
+
         private static ComboBox TimePart(int count, int selected, string name)
         {
-            var input = new ComboBox { Width = 60, IsEditable = true, IsTextSearchEnabled = false,
-                StaysOpenOnEdit = true, MaxDropDownHeight = 180, Padding = new Thickness(6, 5, 3, 5),
+            var input = new ComboBox { Width = 49, IsEditable = true, IsTextSearchEnabled = false,
+                StaysOpenOnEdit = true, MaxDropDownHeight = 180, Padding = new Thickness(3, 5, 2, 5),
                 Background = Brushes.White, BorderBrush = Theme.Brush("#BDD0D8"), Foreground = Theme.Ink,
                 VerticalContentAlignment = VerticalAlignment.Center };
             for (int value = 0; value < count; value++) input.Items.Add(value.ToString("00", CultureInfo.InvariantCulture));
@@ -478,7 +532,7 @@ namespace CornerTodo
 
         private static ComboBox ReminderPart(int maximum, int selected, string name, bool padded)
         {
-            var input = new ComboBox { Width = padded ? 52 : 62, IsEditable = true, IsTextSearchEnabled = false,
+            var input = new ComboBox { Width = padded ? 45 : 62, IsEditable = true, IsTextSearchEnabled = false,
                 StaysOpenOnEdit = true, MaxDropDownHeight = 180, Padding = new Thickness(4, 5, 2, 5),
                 Background = Brushes.White, BorderBrush = Theme.Brush("#BDD0D8"), Foreground = Theme.Ink,
                 VerticalContentAlignment = VerticalAlignment.Center };
@@ -496,7 +550,7 @@ namespace CornerTodo
 
         private static void AddReminderPart(Panel parent, ComboBox input, string unit)
         {
-            var group = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 8, 4) };
+            var group = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 1, 5, 1) };
             var label = Theme.Text(unit, 12, Theme.Ink); label.Margin = new Thickness(4, 0, 0, 0); label.VerticalAlignment = VerticalAlignment.Center;
             group.Children.Add(input); group.Children.Add(label); parent.Children.Add(group);
         }
@@ -536,14 +590,11 @@ namespace CornerTodo
             UpdateReminderPreview(); UpdateEditorHeight();
         }
 
-        private static TextBlock PlanRow(Panel panel, string label)
+        private static TextBlock PlanValue(Panel panel, string name, Brush color)
         {
-            var row = new DockPanel { Margin = new Thickness(0, 1, 0, 1) };
-            var caption = Theme.Text(label, 12, Theme.Muted);
-            caption.Width = 70;
-            var value = Theme.Text("", 12, Theme.Ink);
-            AutomationProperties.SetName(value, "下次" + label);
-            row.Children.Add(caption); row.Children.Add(value); panel.Children.Add(row);
+            var value = Theme.Text("", 12, color);
+            value.Margin = new Thickness(0, 1, 8, 1);
+            AutomationProperties.SetName(value, name); panel.Children.Add(value);
             return value;
         }
 
@@ -556,12 +607,13 @@ namespace CornerTodo
         private void UpdateReminderPreview()
         {
             if (reminderSummary == null) return;
-            bool repeating = deadlineHint != null && useRecurrence.IsChecked == true;
+            bool repeating = recurrencePreview != null && useRecurrence.IsChecked == true;
             bool remind = reminderFields.Visibility == Visibility.Visible;
             reminderSummary.Visibility = repeating ? Visibility.Collapsed : Visibility.Visible;
             if (!remind && !repeating) return;
             bool deadline = useDeadline.IsChecked == true, timed = deadline && useTime.IsChecked == true;
             DateTime due = DateTime.MinValue;
+            DateTime? occurrenceDay = null;
             int selectedHour, selectedMinute;
             string issue = null;
             if (deadline && !date.TryGetDate(out due)) issue = "请先填写有效的截止日期。";
@@ -574,15 +626,23 @@ namespace CornerTodo
                 RecurringTaskRule rule = null;
                 if (issue == null) issue = BuildPreviewRule(due, out rule);
                 DateTime? day = issue == null ? NextGeneration(rule) : null;
+                occurrenceDay = day;
                 if (issue == null && !day.HasValue) issue = "没有后续日期";
                 if (issue == null && deadline && !TryOccurrenceDeadline(rule, day.Value, ref due))
                     issue = "下次截止日期超出范围，请调整开始或截止日期。";
                 nextPlan.Visibility = issue == null ? Visibility.Visible : Visibility.Collapsed;
                 recurrenceSummary.Foreground = issue == null ? Theme.Muted : Theme.Warning;
-                recurrenceSummary.Text = issue ?? ("近期生成  " + UpcomingDates(rule, day.Value));
+                int following = 0;
+                recurrenceSummary.Text = issue ?? UpcomingDates(rule, day.Value, out following);
+                upcomingCaption.Visibility = following == 0 ? Visibility.Collapsed : Visibility.Visible;
+                upcomingCaption.Text = following == 1 ? "之后一期" : "之后两期";
+                recurrenceSummary.Visibility = recurrenceSummary.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
                 if (issue == null) {
                     previewGeneration.Text = PlanDate(day.Value, false) + "（周" + "日一二三四五六"[(int)day.Value.DayOfWeek] + "）";
-                    previewDeadline.Text = deadline ? PlanDate(due, timed) : "未设截止";
+                    previewDeadline.Visibility = deadline ? Visibility.Visible : Visibility.Collapsed;
+                    previewDeadline.Text = deadline ? (due.Date == day.Value.Date ?
+                        (timed ? due.ToString("HH:mm", CultureInfo.InvariantCulture) : "当天") : PlanDate(due, timed)) + " 截止" : "未设截止";
+                    previewReminder.Visibility = remind ? Visibility.Visible : Visibility.Collapsed;
                     previewReminder.Text = "未开启"; previewReminder.Foreground = Theme.Muted;
                 }
             }
@@ -606,10 +666,11 @@ namespace CornerTodo
                 return;
             }
             string warning = passed ? "（时间已过，保存后不补弹）" : "";
-            reminderSummary.Text = "将于" + PlanDate(local, true) + " 提醒" + warning;
+            reminderSummary.Text = (lead == 0 ? "到期时提醒 · " + PlanDate(local, true) : "将于" + PlanDate(local, true) + " 提醒") + warning;
             reminderSummary.Foreground = passed ? Theme.Muted : Theme.Accent;
             if (repeating) {
-                previewReminder.Text = PlanDate(local, true) + warning;
+                string time = local.Date == occurrenceDay ? local.ToString("HH:mm", CultureInfo.InvariantCulture) : PlanDate(local, true);
+                previewReminder.Text = (lead == 0 ? "到期时提醒" : time + " 提醒") + warning;
                 previewReminder.Foreground = reminderSummary.Foreground;
             }
         }
@@ -623,7 +684,8 @@ namespace CornerTodo
 
         private void UpdateNotesCount()
         {
-            notesCount.Text = "仅在详情中显示 · " + notes.Text.Length.ToString(CultureInfo.InvariantCulture) + " / " + TodoRules.MaxNotesLength.ToString(CultureInfo.InvariantCulture);
+            notesCount.Text = notes.Text.Length.ToString(CultureInfo.InvariantCulture) + " / " + TodoRules.MaxNotesLength.ToString(CultureInfo.InvariantCulture);
+            notesCount.Visibility = notesSection.IsExpanded || notes.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             notesCount.Foreground = notes.Text.Length > TodoRules.MaxNotesLength ? Theme.Warning : Theme.Muted;
         }
 
@@ -672,8 +734,8 @@ namespace CornerTodo
         {
             bool enabled = useDeadline.IsChecked == true;
             deadlineFields.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
-            noDeadlineHint.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
-            if (deadlineHint != null && useRecurrence.IsChecked == true) MoveDeadlineAnchor(ActiveStart(), false);
+            UpdateDateRows();
+            if (recurrencePreview != null && useRecurrence.IsChecked == true) MoveDeadlineAnchor(ActiveStart(), false);
             UpdateRecurrenceFields();
             UpdateReminderAvailability();
             UpdateEditorHeight();
@@ -681,20 +743,15 @@ namespace CornerTodo
 
         private void UpdateEditorHeight()
         {
-            double extra = useRecurrence != null && useRecurrence.IsChecked == true ? (recurrenceFrequency == RecurrenceFrequency.SelectedDates ? 458 : 315) : 0;
-            if (reminderFields != null && reminderFields.Visibility == Visibility.Visible) extra += 92;
-            extra += 65;
-            if (useStart != null && useStart.IsChecked == true) extra += 78;
-            if (trackProgress != null && trackProgress.IsChecked == true) extra += 52;
-            if (useRecurrence != null && useRecurrence.IsChecked == true && CurrentWorkdays() != WorkdayMode.None) extra += 110;
-            if (reminderAvailability != null && reminderAvailability.Visibility == Visibility.Visible) extra += 18;
-            if (fileLinksEditor != null && fileLinksEditor.IsExpanded) extra += Math.Min(220, 84 + fileLinksEditor.FileLinks.Count * 64);
-            Height = Math.Max(MinHeight, Math.Min(MaxHeight, fullEditorHeight - (useDeadline.IsChecked == true ? 0 : 85) + extra));
+            if (!IsLoaded || fields.ActualHeight <= 0 || Content == null) return;
+            // Use the measured content, including wrapped fields and inline validation, rather than per-option estimates.
+            double frame = Math.Max(0, ActualHeight - ((FrameworkElement)Content).ActualHeight);
+            Height = Math.Max(MinHeight, Math.Min(MaxHeight, Math.Ceiling(fields.ActualHeight + frame + 87)));
         }
 
         private void UpdateRecurrenceFields()
         {
-            if (recurrenceFields == null || deadlineHint == null) return;
+            if (recurrenceFields == null || recurrencePreview == null) return;
             recurrenceFields.Visibility = useRecurrence.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             UpdatePlanFields();
             intervalRow.Visibility = recurrenceFrequency == RecurrenceFrequency.Daily && !IsWorkdayRule ? Visibility.Visible : Visibility.Collapsed;
@@ -704,8 +761,10 @@ namespace CornerTodo
             specificDates.Visibility = specified ? Visibility.Visible : Visibility.Collapsed;
             recurrenceStartRow.Visibility = specified ? Visibility.Collapsed : Visibility.Visible;
             if (specified && useRecurrence.IsChecked == true) specificDates.EnsureCalendar(recurrenceStart.SelectedDate ?? DateTime.Today);
-            deadlineHint.Text = specified ? "设置截止日期后，每期按与首个选定日期的间隔顺延。" : "设置截止日期后，每期按与开始日期的间隔顺延。";
-            deadlineHint.Visibility = useDeadline.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            repeatModes.Visibility = recurrenceFields.Visibility;
+            date.ToolTip = useRecurrence.IsChecked == true ? (specified ? "每期按截止日与首个选定日期的间隔顺延。" :
+                "每期按截止日与规则生效日的间隔顺延。") : null;
+            shortMonthHint.Visibility = monthDay.SelectedIndex >= 28 && monthDay.SelectedIndex < 31 ? Visibility.Visible : Visibility.Collapsed;
             UpdateReminderPreview();
             if (quadrantPreview != null) UpdateQuadrantPreview();
             UpdateEditorHeight();
@@ -738,7 +797,7 @@ namespace CornerTodo
         private bool TryPreviewDeadline(ref DateTime due, out string issue)
         {
             issue = null;
-            if (useRecurrence == null || useRecurrence.IsChecked != true || deadlineHint == null) return true;
+            if (useRecurrence == null || useRecurrence.IsChecked != true || recurrencePreview == null) return true;
             RecurringTaskRule rule;
             issue = BuildPreviewRule(due.Kind == DateTimeKind.Utc ? due.ToLocalTime() : due, out rule);
             if (issue != null) return false;
@@ -763,13 +822,14 @@ namespace CornerTodo
             return true;
         }
 
-        private static string UpcomingDates(RecurringTaskRule rule, DateTime first)
+        private string UpcomingDates(RecurringTaskRule rule, DateTime first, out int count)
         {
-            DateTime today = DateTime.Today;
-            var dates = new List<string>(3);
-            DateTime from = first;
-            int previousYear = today.Year;
-            for (int index = 0; index < 3; index++) {
+            count = 0;
+            if (first.Date == DateTime.MaxValue.Date) return "";
+            var dates = new List<string>(2);
+            DateTime from = first.Date.AddDays(1);
+            int previousYear = first.Year;
+            for (int index = 0; index < 2; index++) {
                 DateTime? result = RecurringTasks.NextOccurrence(rule, from);
                 if (!result.HasValue) break;
                 DateTime day = result.Value;
@@ -779,7 +839,8 @@ namespace CornerTodo
                 if (day == DateTime.MaxValue.Date) break;
                 from = day.AddDays(1);
             }
-            return dates.Count == 0 ? "没有后续日期" : String.Join("  ›  ", dates);
+            count = dates.Count;
+            return String.Join(stackUpcoming ? "\n" : "  ·  ", dates);
         }
 
         private void AddStepButton(Panel panel, int delta)
@@ -862,13 +923,9 @@ namespace CornerTodo
                 StartDate = (recurrenceFrequency == RecurrenceFrequency.SelectedDates ? firstSelectedDate : recurrenceStart.SelectedDate) ?? DateTime.Today };
         }
 
-        private static FrameworkElement RecurrenceField(string title, UIElement control)
+        private static FrameworkElement RecurrenceField(string title, FrameworkElement control)
         {
-            var row = new Grid { Margin = new Thickness(0, 4, 0, 5) };
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(78) });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            var label = Theme.Text(title, 12, Theme.Muted); label.VerticalAlignment = VerticalAlignment.Center; row.Children.Add(label);
-            Grid.SetColumn(control, 1); row.Children.Add(control); return row;
+            return EditorLine(Theme.Text(title, 13, Theme.Muted), control, title == "重复日" ? 326 : 260);
         }
 
         private static Style WeekDayStyle()

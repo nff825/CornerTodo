@@ -12,44 +12,86 @@ namespace CornerTodo
         private CheckBox useStart, useStartTime, trackProgress, useWorkdays;
         private StackPanel startFields, progressFields, workFields, ordinalRow;
         private TextBlock periodStart, progressHint, calendarHint;
+        private Grid workLine;
         private DraftDatePicker plannedDate;
         private ComboBox startHour, startMinute, workDirection, workNumber, workCalendar;
         private ProgressPicker percentPicker;
 
-        private static CheckBox PlanOption(Panel parent, string name, bool enabled)
+        private static CheckBox PlanOption(string label, bool enabled, string automationName = null)
         {
-            var check = new CheckBox { Content = name, Foreground = Theme.Ink, IsChecked = enabled,
-                Margin = new Thickness(0, 12, 0, 5), VerticalAlignment = VerticalAlignment.Center };
-            AutomationProperties.SetName(check, name);
-            parent.Children.Add(check);
+            var check = new CheckBox { Content = label, Foreground = Theme.Ink, IsChecked = enabled, FontSize = 13,
+                VerticalAlignment = VerticalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetName(check, automationName ?? label);
             return check;
         }
 
-        private void SetupStart(Panel parent, TodoItem item)
+        private static DraftDatePicker DateEntry(DateTime day, string name)
+        {
+            var picker = new DraftDatePicker { SelectedDate = day, SelectedDateFormat = DatePickerFormat.Short,
+                Language = System.Windows.Markup.XmlLanguage.GetLanguage("zh-CN"), Padding = new Thickness(2, 4, 2, 4), FontSize = 13,
+                Foreground = Theme.Ink, BorderBrush = Theme.Brush("#BDD0D8"), Background = Brushes.White };
+            AutomationProperties.SetName(picker, name); return picker;
+        }
+
+        private void SetupStart(TodoItem item)
         {
             DateTime? start = item == null ? null : item.PlannedStart;
             DateTime displayed = start ?? DateTime.Today.AddHours(9);
             if (displayed.Kind == DateTimeKind.Utc) displayed = displayed.ToLocalTime();
-            useStart = PlanOption(parent, "设置计划开始日期", start.HasValue);
-            startFields = new StackPanel();
-            parent.Children.Add(startFields);
-            plannedDate = new DraftDatePicker { SelectedDate = displayed.Date, SelectedDateFormat = DatePickerFormat.Long,
-                Language = System.Windows.Markup.XmlLanguage.GetLanguage("zh-CN"), Padding = new Thickness(5), FontSize = 14 };
-            AutomationProperties.SetName(plannedDate, "计划开始日期");
-            startFields.Children.Add(plannedDate);
-            periodStart = Theme.Text("按每期生成日期开始，可在重复设置中调整。", 12, Theme.Muted);
-            startFields.Children.Add(periodStart);
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
-            startFields.Children.Add(row);
-            useStartTime = PlanOption(row, "设置开始时刻", item != null && item.HasStartTime);
-            useStartTime.Margin = new Thickness(0, 0, 14, 0);
+            useStart = PlanOption("设置开始日期", start.HasValue, "设置计划开始日期");
+            startFields = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            plannedDate = DateEntry(displayed.Date, "计划开始日期");
+            periodStart = Theme.Text("按重复日期", 12, Theme.Muted);
+            periodStart.ToolTip = "每次任务从规则指定的日期开始。例如每周一重复，周二补建的那一次仍从周一开始。";
+            AutomationProperties.SetName(periodStart, "每次任务按重复日期开始");
+            AutomationProperties.SetHelpText(periodStart, (string)periodStart.ToolTip);
+            useStartTime = PlanOption("时刻", item != null && item.HasStartTime, "设置开始时刻");
             startHour = TimePart(24, useStartTime.IsChecked == true ? displayed.Hour : 9, "开始小时，24小时制");
             startMinute = TimePart(60, displayed.Minute, "开始分钟");
-            var separator = Theme.Text(":", 15, Theme.Ink);
-            separator.Width = 14; separator.TextAlignment = TextAlignment.Center; separator.VerticalAlignment = VerticalAlignment.Center;
-            row.Children.Add(startHour); row.Children.Add(separator); row.Children.Add(startMinute);
+            AddDateRow(useStart, plannedDate, startFields, useStartTime, startHour, startMinute);
             useStart.Checked += PlanChanged; useStart.Unchecked += PlanChanged;
             useStartTime.Checked += PlanChanged; useStartTime.Unchecked += PlanChanged;
+        }
+
+        private void AddDateRow(CheckBox option, DatePicker picker, StackPanel body, CheckBox timed, ComboBox hours, ComboBox minutes)
+        {
+            var day = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            day.Children.Add(picker);
+            if (option == useStart) day.Children.Add(periodStart);
+            var time = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var separator = Theme.Text(":", 14, Theme.Ink);
+            separator.Width = 11; separator.VerticalAlignment = VerticalAlignment.Center; separator.TextAlignment = TextAlignment.Center;
+            timed.Margin = new Thickness(0, 0, 6, 0);
+            time.Children.Add(timed); time.Children.Add(hours); time.Children.Add(separator); time.Children.Add(minutes);
+
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition());
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetColumn(time, 1); time.Margin = new Thickness(10, 0, 0, 0);
+            grid.Children.Add(day); grid.Children.Add(time); body.Children.Add(grid);
+            var row = EditorLine(option, body);
+            row.SizeChanged += delegate {
+                bool narrow = row.ActualWidth < 380;
+                Grid.SetColumn(time, narrow ? 0 : 1); Grid.SetRow(time, narrow ? 1 : 0);
+                time.Margin = narrow ? new Thickness(0, 6, 0, 2) : new Thickness(10, 0, 0, 0);
+                // At minimum width put both controls below their caption as a single accessible group.
+                bool stacked = row.ActualWidth < 288;
+                Grid.SetRow(body, stacked ? 1 : 0); Grid.SetColumn(body, stacked ? 0 : 1);
+                Grid.SetColumnSpan(body, stacked ? 2 : 1);
+                body.Margin = stacked ? new Thickness(0, 5, 0, 4) : new Thickness(0);
+            };
+            dateRows.Children.Add(row);
+        }
+
+        private void UpdateDateRows()
+        {
+            bool together = useStart.IsChecked != true && useDeadline.IsChecked != true;
+            Grid.SetColumnSpan(dateRows.Children[0], together ? 1 : 2);
+            Grid.SetColumnSpan(dateRows.Children[1], together ? 1 : 2);
+            Grid.SetColumn(dateRows.Children[1], together ? 1 : 0);
+            Grid.SetRow(dateRows.Children[1], together ? 0 : 1);
         }
 
         private void PlanChanged(object sender, RoutedEventArgs e)
@@ -60,12 +102,12 @@ namespace CornerTodo
         private void SetupProgress(Panel parent, TodoItem item)
         {
             int percent = item == null ? 0 : item.CompletionPercent.GetValueOrDefault();
-            trackProgress = PlanOption(parent, "跟踪完成进度", item != null && item.Progress.HasValue);
-            progressFields = new StackPanel(); parent.Children.Add(progressFields);
+            trackProgress = PlanOption("跟踪完成进度", item != null && item.Progress.HasValue);
+            progressFields = new StackPanel(); parent.Children.Add(EditorLine(trackProgress, progressFields, 290));
             percentPicker = new ProgressPicker(percent);
             progressFields.Children.Add(percentPicker);
             progressHint = Theme.Text("", 11, Theme.Muted); progressHint.TextWrapping = TextWrapping.Wrap;
-            progressFields.Children.Add(progressHint);
+            progressHint.Margin = new Thickness(0, 3, 0, 0); progressFields.Children.Add(progressHint);
             trackProgress.Checked += PlanChanged; trackProgress.Unchecked += PlanChanged;
         }
 
@@ -81,20 +123,23 @@ namespace CornerTodo
         private void SetupWorkdays(RecurrenceOptions initial)
         {
             var mode = initial == null ? WorkdayMode.None : initial.Workdays;
-            useWorkdays = PlanOption(recurrenceFields, "按工作日重复", mode != WorkdayMode.None);
-            workFields = new StackPanel(); recurrenceFields.Children.Add(workFields);
+            useWorkdays = PlanOption("按工作日重复", mode != WorkdayMode.None);
             ordinalRow = new StackPanel { Orientation = Orientation.Horizontal };
-            workFields.Children.Add(ordinalRow);
+            workLine = EditorLine(useWorkdays, ordinalRow, 342);
+            recurrenceFields.Children.Add(workLine);
             workDirection = PlanChoice(ordinalRow, "工作日顺序", new[] { "每月第", "每月倒数第" }, mode == WorkdayMode.FromEnd ? 1 : 0);
             string[] numbers = new string[23];
             for (int i = 0; i < numbers.Length; ++i) numbers[i] = (i + 1).ToString(CultureInfo.InvariantCulture);
             workNumber = PlanChoice(ordinalRow, "第几个工作日", numbers,
                 mode == WorkdayMode.FromEnd || mode == WorkdayMode.FromStart ? initial.DayOfMonth - 1 : 0);
-            workNumber.MinWidth = 54;
+            workNumber.MinWidth = 48;
             var days = Theme.Text("个工作日", 13, Theme.Ink); days.VerticalAlignment = VerticalAlignment.Center; ordinalRow.Children.Add(days);
-            workCalendar = PlanChoice(workFields, "工作日历", new[] { "中国大陆节假日及调休", "固定周一至周五" },
+            workFields = new StackPanel(); recurrenceFields.Children.Add(workFields);
+            var calendarOptions = new StackPanel();
+            workFields.Children.Add(EditorLine(Theme.Text("工作日历", 13, Theme.Muted), calendarOptions, 310));
+            workCalendar = PlanChoice(calendarOptions, "工作日历", new[] { "中国大陆节假日及调休", "固定周一至周五" },
                 initial != null && initial.WeekdaysOnly ? 1 : 0);
-            calendarHint = Theme.Text("", 11, Theme.Muted); calendarHint.TextWrapping = TextWrapping.Wrap; workFields.Children.Add(calendarHint);
+            calendarHint = Theme.Text("", 11, Theme.Muted); calendarHint.TextWrapping = TextWrapping.Wrap; calendarOptions.Children.Add(calendarHint);
             foreach (var choice in new[] {workNumber, workDirection, workCalendar}) choice.SelectionChanged += delegate { UpdateRecurrenceFields(); };
             useWorkdays.Checked += delegate { UpdateRecurrenceFields(); };
             useWorkdays.Unchecked += delegate { UpdateRecurrenceFields(); };
@@ -114,6 +159,7 @@ namespace CornerTodo
         private void UpdatePlanFields()
         {
             bool repeats = useRecurrence.IsChecked == true;
+            UpdateDateRows();
             startFields.Visibility = useStart.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             plannedDate.Visibility = repeats ? Visibility.Collapsed : Visibility.Visible;
             periodStart.Visibility = repeats ? Visibility.Visible : Visibility.Collapsed;
@@ -122,15 +168,16 @@ namespace CornerTodo
             bool done = original != null && original.IsCompleted;
             percentPicker.Visibility = NewPeriodsOnly ? Visibility.Collapsed : Visibility.Visible;
             percentPicker.IsEnabled = !done;
-            progressHint.Text = NewPeriodsOnly ? "每期独立跟踪，新生成的任务从 0% 开始。" :
-                done ? "任务已完成，恢复后可以继续调整进度。" : "可直接在清单修改，填写 100% 会完成任务。";
+            progressHint.Text = NewPeriodsOnly ? "每期从 0% 开始" :
+                done ? "恢复为未完成后可调整进度" : "设为 100% 会完成任务";
             bool monthly = recurrenceFrequency == RecurrenceFrequency.Monthly;
             useWorkdays.Visibility = monthly || recurrenceFrequency == RecurrenceFrequency.Daily ? Visibility.Visible : Visibility.Collapsed;
+            workLine.Visibility = useWorkdays.Visibility;
             useWorkdays.Content = monthly ? "按工作日重复" : "每个工作日";
             workFields.Visibility = IsWorkdayRule ? Visibility.Visible : Visibility.Collapsed;
-            ordinalRow.Visibility = monthly ? Visibility.Visible : Visibility.Collapsed;
-            calendarHint.Text = (workCalendar.SelectedIndex == 0 ? "仅内置 2027 年调休，其他年份按周一至周五。" : "忽略节假日和周末补班。") +
-                (monthly ? "工作日不足的月份跳过。" : "");
+            ordinalRow.Visibility = monthly && IsWorkdayRule ? Visibility.Visible : Visibility.Collapsed;
+            calendarHint.Text = (workCalendar.SelectedIndex == 0 ? "仅 2027 年含调休，其他年份按周一至周五。" : "忽略节假日和周末补班。") +
+                (monthly && workNumber.SelectedIndex > 0 ? "当月工作日不足时跳过。" : "");
         }
 
         private bool TryPlan(RecurrenceOptions repeat, bool scheduled, DateTime due, bool timed, out DateTime? start, out int? progress)

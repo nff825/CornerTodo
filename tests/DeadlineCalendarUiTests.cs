@@ -61,11 +61,15 @@ internal static class DeadlineCalendarUiTests
             Check(Find<TextBlock>(root, "CalendarMonthTitle").Text == "2026年11月", "Today did not return to the current month.");
             Click(Find<Button>(root, "CalendarDay_20261113"));
             Check(Find<CheckBox>(root, "CalendarComplete_outline") != null, "Selecting a date did not update the details.");
+            Check(Find<TextBlock>(root, "CalendarTodayBadge").Visibility == Visibility.Collapsed,
+                "The today badge should only describe the current date.");
 
             Click(Find<Button>(root, "CalendarOverdue"));
             Check(Find<CheckBox>(root, "CalendarComplete_late") != null, "The overdue entry did not open its task list.");
             Click(Find<Button>(root, "CalendarUnscheduled"));
             Check(Find<CheckBox>(root, "CalendarComplete_undated") != null, "The undated entry did not open its task list.");
+            Check(Find<TextBlock>(root, "CalendarTime_undated").Visibility == Visibility.Collapsed,
+                "An undated item must not be presented as an all-day deadline.");
             window.Refresh(state, Now.AddSeconds(10));
             Check(Find<TextBlock>(root, "CalendarDetailTitle").Text == "未设截止", "A timed refresh discarded the current view.");
             var large = state.Settings.Appearance.Clone(); large.TextScale = 1.5;
@@ -110,10 +114,16 @@ internal static class DeadlineCalendarUiTests
             Check(Object.ReferenceEquals(selectedCell, Find<Button>(root, "CalendarDay_20261112")), "Changing saved text size replaced the date controls.");
             Check(Elements<TextBlock>(selectedCell).Any(text => text.Text == "+1 项" && Math.Abs(text.FontSize - 15) < 0.001),
                 "Calendar overflow labels did not follow text size.");
-            Check(Elements<TextBlock>(root).Any(text => text.Text == "15:00 截止" && Math.Abs(text.FontSize - 18) < 0.001),
-                "Calendar deadline captions did not follow text size.");
+            var time = Find<TextBlock>(root, "CalendarTime_report");
+            Check(time.Text == "15:00" && AutomationProperties.GetName(time) == "15:00 截止" && Math.Abs(time.FontSize - 21) < 0.001,
+                "Calendar deadline time lost its caption or did not follow text size.");
+            Check(Find<TextBlock>(root, "CalendarTime_summary").Text == "全天" &&
+                Find<TextBlock>(root, "CalendarTodayBadge").Visibility == Visibility.Visible,
+                "The day detail needs an all-day label and today's date badge.");
             state.Settings.Appearance.TextScale = 1;
             window.Refresh(state, Now);
+            Check(Object.ReferenceEquals(Find<Button>(root, "CalendarOverdue").Parent, Find<Button>(root, "CalendarUnscheduled").Parent),
+                "Calendar filters are no longer grouped together.");
             if (!String.IsNullOrWhiteSpace(outputDirectory)) Render(window, outputDirectory);
         }
         finally { window.Close(); }

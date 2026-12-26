@@ -83,6 +83,8 @@ internal static class RecurringUiTests
             host.Find<TextBox>("待办事项").Text = "月报";
             var start = host.Find<CheckBox>("设置计划开始日期");
             var progress = host.Find<CheckBox>("跟踪完成进度");
+            Assert((string)start.Content == "设置开始日期" && (string)host.Find<CheckBox>("设置截止日期").Content == "设置截止日期",
+                "Start and due date captions should match.");
             Assert(start.IsChecked == false && progress.IsChecked == false, "Tracking and planning must be opt in.");
             start.IsChecked = true; progress.IsChecked = true;
             host.Find<DatePicker>("计划开始日期").SelectedDate = DateTime.Today.AddDays(1);
@@ -100,6 +102,9 @@ internal static class RecurringUiTests
                 result.HasStartTime && !result.HasDeadline, "Plan round trip failed.");
             result = null;
             host.Find<CheckBox>("重复任务").IsChecked = true;
+            Assert(host.Find<DatePicker>("计划开始日期").Visibility == Visibility.Collapsed &&
+                host.Find<TextBlock>("每次任务按重复日期开始").Visibility == Visibility.Visible,
+                "Repeating plans must explain the start date and hide the manual picker.");
             host.Find<RadioButton>("重复方式：按月").IsChecked = true;
             host.Find<CheckBox>("按工作日重复").IsChecked = true;
             host.Find<ComboBox>("工作日顺序").SelectedIndex = 1;
@@ -181,7 +186,8 @@ internal static class RecurringUiTests
             Assert(interval.Text == "1", "New daily rules must repeat every day by default.");
             Click(host.Find<Button>("减少重复间隔")); Assert(interval.Text == "1", "Stepper allowed zero.");
             interval.Text = "2"; Click(host.Find<Button>("增加重复间隔"));
-            Assert(interval.Text == "3" && preview.Text.Contains("1月1日") && preview.Text.Contains("1月4日") && preview.Text.Contains("1月7日"),
+            Assert(interval.Text == "3" && host.Find<TextBlock>("下次生成日期").Text.Contains("1月1日") &&
+                !preview.Text.Contains("1月1日") && preview.Text.Contains("1月4日") && preview.Text.Contains("1月7日"),
                 "Interval preview does not show the first three scheduled dates.");
             host.Layout(); host.WritePng(outputDirectory, "recurrence-interval.png");
             Click(host.Find<Button>("保存待办")); Assert(captured != null && captured.Recurrence.IntervalDays == 3, "Typed/stepped interval did not reach the draft.");
@@ -224,7 +230,7 @@ internal static class RecurringUiTests
             Assert(captured.Recurrence.Frequency == RecurrenceFrequency.Daily && captured.Recurrence.SelectedDates.Count == 0,
                 "Leaving selected-date mode leaked inactive dates into the draft.");
             host.Find<DatePicker>("重复开始日期").SelectedDate = DateTime.MaxValue.Date;
-            Assert(preview.Text.Contains("12月31日") && !preview.Text.Contains("›"), "Preview overflowed representable dates.");
+            Assert(host.Find<TextBlock>("下次生成日期").Text.Contains("12月31日") && preview.Visibility == Visibility.Collapsed, "Preview overflowed representable dates.");
         } } finally { editor.Close(); }
     }
 
@@ -285,7 +291,7 @@ internal static class RecurringUiTests
         var editor = new TaskEditor(new TodoItem { Text = "已有提前生成的期次", HasDeadline = false }, false, delegate { return false; },
             rule.Recurrence, true, 24, null, rule);
         try { using (var host = new Host(editor)) {
-            string text = host.Find<TextBlock>("接下来三次预览").Text;
+            string text = host.Find<TextBlock>("下次生成日期").Text + " " + host.Find<TextBlock>("接下来三次预览").Text;
             for (int i = 2; i <= 4; i++) Assert(text.Contains(today.AddDays(i).ToString("M月d日", CultureInfo.InvariantCulture)),
                 "Editing preview included today's committed period or a prepared occurrence.");
             host.Find<CheckBox>("设置截止日期").IsChecked = true;
@@ -303,9 +309,9 @@ internal static class RecurringUiTests
             Assert(reminder.Text.Contains(today.AddDays(5).ToString("M月d日", CultureInfo.InvariantCulture) + " 17:45"),
                 "Reminder preview did not refresh when the daily interval changed.");
             host.Find<CheckBox>("提醒我").IsChecked = false;
-            Assert(host.Find<TextBlock>("下次提醒时间").Text == "未开启", "Disabled reminder left a stale time.");
+            Assert(host.Find<TextBlock>("下次提醒时间").Visibility == Visibility.Collapsed, "Disabled reminder left a stale time.");
             host.Find<CheckBox>("设置截止日期").IsChecked = false;
-            Assert(host.Find<TextBlock>("下次截止时间").Text == "未设截止", "Removed deadline left a stale time.");
+            Assert(host.Find<TextBlock>("下次截止时间").Visibility == Visibility.Collapsed, "Removed deadline left a stale time.");
         } } finally { editor.Close(); }
     }
 
@@ -339,7 +345,7 @@ internal static class RecurringUiTests
         Grid row = view.List.Children.OfType<Grid>().Single(grid => Object.Equals(grid.Tag, "occurrence"));
         Assert(All(row).OfType<TextBlock>().Any(text => text.Text == "未设截止 · ↻ 每日"), "Repeat row lost its compact label.");
         Assert(!All(row).OfType<Grid>().Any(grid => Object.Equals(grid.Tag, "time-progress")), "Undated repeated row displayed a time bar.");
-        foreach (string caption in new[] { "修改后续重复规则", "暂停后续生成", "停止后续重复…", "删除本次事项…" })
+        foreach (string caption in new[] { "修改后续重复规则", "暂停后续生成", "停止后续重复", "删除本次事项" })
             row.ContextMenu.Items.OfType<MenuItem>().Single(item => Convert.ToString(item.Header) == caption).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
         Assert(edited == 1 && paused == 1 && stopped == 1 && deleted == 1, "Repeat-specific commands were not routed independently.");
         state.RecurringRules[0].IsPaused = true; view.Render(state, DateTime.Now, false, null);
@@ -359,7 +365,7 @@ internal static class RecurringUiTests
             delegate { if (!accept) return false; state.RecurringRules[0].IsStopped = true; return true; },
             delegate { catchUps++; }, delegate { return new DateTime(2026, 11, 2); }, delegate { return new RecurrenceSummary { MissedCount = 3 }; });
         try { using (var host = new Host(manager)) {
-            Assert(host.All<TextBlock>().Any(text => text.Text.Contains("遗漏周期待处理")), "Management did not surface catch-up work.");
+            Assert(host.All<TextBlock>().Any(text => text.Text.Contains("3 期遗漏")), "Management did not show the missed count.");
             Click(host.Find<Button>("编辑后续规则：整理研究记录")); Assert(edits == 1, "Management edit did not target its rule.");
             Click(host.Find<Button>("切换重复规则：整理研究记录"));
             Assert(!state.RecurringRules[0].IsPaused && host.Find<TextBlock>("重复规则操作提示").Text.Contains("遗漏"), "Failed management save looked committed or lost recovery guidance.");
@@ -367,7 +373,10 @@ internal static class RecurringUiTests
             Assert(state.RecurringRules[0].IsPaused && host.All<TextBlock>().Any(text => text.Text == "已暂停"), "Management pause did not refresh its projection.");
             Click(host.Find<Button>("切换重复规则：整理研究记录")); Assert(!state.RecurringRules[0].IsPaused, "Paused rule could not resume.");
             Click(host.Find<Button>("处理遗漏周期")); Assert(catchUps == 1, "Management catch-up entry was not routed.");
-            Click(host.Find<Button>("停止后续重复：整理研究记录"));
+            var more = host.Find<Button>("更多操作：整理研究记录");
+            var stop = more.ContextMenu.Items.OfType<MenuItem>().Single();
+            Assert(AutomationProperties.GetName(stop) == "停止后续重复：整理研究记录", "The stop action lost its rule label.");
+            stop.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, stop));
             Assert(state.Items.Count == 1 && state.RecurringRules[0].IsStopped && host.All<TextBlock>().Any(text => text.Text.Contains("勾选“重复任务”")), "Stopping removed existing items or left a live rule row.");
         } } finally { manager.Close(); }
     }
@@ -377,15 +386,20 @@ internal static class RecurringUiTests
         int calls = 0; bool? chosen = null;
         var dialog = new RecurrenceCatchUpWindow(8, 2, delegate(bool include) { calls++; chosen = include; return false; });
         try { using (var host = new Host(dialog)) {
-            Assert(host.All<TextBlock>().Any(text => text.Text.Contains("所有已启用的重复规则")), "Global catch-up did not explain its scope.");
+            Assert(host.All<TextBlock>().Any(text => text.Text == "全部已启用的规则"), "Global catch-up did not explain its scope.");
             Click(host.Find<Button>("补建遗漏周期")); Assert(calls == 1 && chosen == true, "Catch-up did not send explicit include intent.");
             Assert(host.All<TextBlock>().Any(text => text.Text.Contains("保存失败")), "Failed catch-up discarded the decision window.");
             Click(host.Find<Button>("跳过遗漏周期")); Assert(calls == 2 && chosen == false, "Skip did not remain a separate explicit choice.");
-            Assert(host.All<TextBlock>().Any(text => text.Text.Contains("366")), "Large catch-up batches were not explained.");
+            Assert(host.All<TextBlock>().Any(text => text.Text.Contains("跳过后无法再次补建")) &&
+                !host.All<TextBlock>().Any(text => text.Text.Contains("每批")), "A short catch-up needs a skip warning without batching details.");
         } } finally { dialog.Close(); }
         dialog = new RecurrenceCatchUpWindow(2, 1, delegate { return false; }, true);
         try { using (var host = new Host(dialog)) {
-            Assert(host.All<TextBlock>().Any(text => text.Text.Contains("仅处理正在编辑的这条规则")), "Rule catch-up did not explain its scope.");
+            Assert(host.All<TextBlock>().Any(text => text.Text == "仅当前规则"), "Rule catch-up did not explain its scope.");
+        } } finally { dialog.Close(); }
+        dialog = new RecurrenceCatchUpWindow(RecurringTasks.MaximumBatchSize, 1, delegate { return false; });
+        try { using (var host = new Host(dialog)) {
+            Assert(host.All<TextBlock>().Any(text => text.Text.Contains("每批最多 " + RecurringTasks.MaximumBatchSize)), "Large catch-up batches were not explained.");
         } } finally { dialog.Close(); }
     }
 

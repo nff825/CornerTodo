@@ -26,28 +26,29 @@ namespace CornerTodo
             if (service == null) throw new ArgumentNullException("service");
             if (owner == null) throw new ArgumentNullException("owner");
             this.service = service; this.owner = owner; links = FileLinkRules.Copy(paths);
-            Header = "相关文件（选填）"; IsExpanded = links.Count > 0;
-            Margin = new Thickness(0, 14, 0, 0); Foreground = Theme.Ink; FontSize = 13;
+            IsExpanded = links.Count > 0;
+            Foreground = Theme.Ink; FontSize = 13;
             AutomationProperties.SetName(this, "展开或收起相关文件");
             AutomationProperties.SetAutomationId(this, "TaskEditorFileLinks");
             var content = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
             dropHint = Theme.Text("拖入文件或文件夹以关联", 13, Theme.Muted);
             dropHint.TextAlignment = TextAlignment.Center;
-            dropArea = new Border { Child = dropHint, Padding = new Thickness(8, 12, 8, 12),
+            dropArea = new Border { Child = dropHint, Padding = new Thickness(4, 5, 4, 5),
                 BorderBrush = Theme.Brush("#A5CFD3"), Background = Theme.Brush("#EDF6F7"),
                 BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5) };
             AutomationProperties.SetAutomationId(dropArea, "TaskEditorFileDropArea");
-            content.Children.Add(dropArea);
-            var add = new Button { Content = "+ 关联本地文件…", Style = Theme.FlatButton(),
-                HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(0, 5, 8, 5), FontSize = 13 };
+            var addBar = new DockPanel();
+            content.Children.Add(addBar);
+            var add = new Button { Content = "+ 关联本地文件", Style = Theme.FlatButton(),
+                HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(8, 5, 0, 5), FontSize = 13 };
             AutomationProperties.SetName(add, "关联本地文件"); AutomationProperties.SetAutomationId(add, "TaskEditorAddFileLinks");
-            add.Click += delegate { PickFiles(); }; content.Children.Add(add);
+            add.Click += delegate { PickFiles(); };
+            DockPanel.SetDock(add, Dock.Right); addBar.Children.Add(add); addBar.Children.Add(dropArea);
+            addBar.SizeChanged += delegate { DockPanel.SetDock(add, addBar.ActualWidth < 305 ? Dock.Top : Dock.Right); };
             rows = new StackPanel(); AutomationProperties.SetName(rows, "当前关联文件");
             AutomationProperties.SetAutomationId(rows, "TaskEditorFileLinkRows"); content.Children.Add(rows);
-            var referenceHint = Theme.Text("仅保存文件位置；原文件移动后可重新关联。", 11, Theme.Muted);
-            referenceHint.Margin = new Thickness(0, 6, 0, 0); content.Children.Add(referenceHint);
-            var removeHint = Theme.Text("移除关联不会删除原文件。", 11, Theme.Muted);
-            removeHint.Margin = new Thickness(0, 4, 0, 0); content.Children.Add(removeHint);
+            var referenceHint = Theme.Text("仅保存路径，移除关联不会删除原文件。", 11, Theme.Muted);
+            referenceHint.Margin = new Thickness(0, 4, 0, 0); content.Children.Add(referenceHint);
             status = Theme.Text("", 11, Theme.Warning); status.Margin = new Thickness(0, 6, 0, 0); status.Visibility = Visibility.Collapsed;
             AutomationProperties.SetName(status, "关联文件编辑提示"); AutomationProperties.SetAutomationId(status, "TaskEditorFileLinkStatus");
             content.Children.Add(status); Content = content;
@@ -107,6 +108,7 @@ namespace CornerTodo
 
         private void RenderRows()
         {
+            Header = links.Count == 0 ? "相关文件" : "相关文件  " + links.Count.ToString(CultureInfo.InvariantCulture);
             rows.Children.Clear();
             for (int index = 0; index < links.Count; index++) {
                 string path = links[index];
